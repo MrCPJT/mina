@@ -1,0 +1,8 @@
+{
+  "name": "mina",
+  "version": "0.2.0",
+  "description": "Run a literature review whose quotes, numbers and citations are checked by code.",
+  "author": {"name": "Connor Tynan"},
+  "repository": "https://github.com/MrCPJT/mina",
+  "license": "MIT"
+}

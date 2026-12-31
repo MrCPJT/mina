@@ -1,0 +1,12 @@
+{
+  "name": "mina",
+  "description": "The Mina literature review plugin.",
+  "owner": {"name": "Connor Tynan"},
+  "plugins": [
+    {
+      "name": "mina",
+      "source": "./",
+      "description": "Run a literature review whose quotes, numbers and citations are checked by code."
+    }
+  ]
+}
