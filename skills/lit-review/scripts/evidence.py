@@ -29,7 +29,7 @@ CLAIM_FIELDS = {"statement": REQUIRED, "quote": REQUIRED, "locator": OPTIONAL, "
 MIN_QUOTE_WORDS, MAX_QUOTE_WORDS = 4, 40
 
 MIN_CHARS = {"full_text": 3000, "abstract": 200}
-TITLE_WINDOW, MIN_TITLE_OVERLAP = 8000, 0.6
+TITLE_WINDOW, MIN_TITLE_AT_TOP, MIN_TITLE_FURTHER_ON = 8000, 0.7, 0.4
 MAX_BLOCK_PAGE_CHARS = 20_000
 BLOCK_MARKERS = (
     "recaptcha, verify you are human, are you a robot, enable javascript, access denied, just a moment, "
@@ -69,7 +69,7 @@ def normalise(text: str) -> str:
     text = SUPERSCRIPT.sub(r"^\g<0>", text)
     text = unicodedata.normalize("NFKC", text).translate(PUNCTUATION)
     text = re.sub(r"(?<!\d)\^", "", text)
-    text = re.sub(r"([A-Za-z])-\s*\n\s*([a-z])", r"\1\2", text)
+    text = re.sub(r"([A-Za-z])-[^\S\n]*\n\s*([a-z])", r"\1\2", text)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
@@ -137,6 +137,20 @@ def record_errors(record: dict) -> list[str]:
     return errors
 
 
+def record_problems(record: Path, text: Path) -> list[str]:
+    if not text.is_file():
+        return [f"there is no text/{text.name}, and a record needs the same name as its paper's text"]
+    try:
+        content = json.loads(record.read_text())
+    except ValueError as err:
+        return [f"the record is not JSON: {err}"]
+    if errors := record_errors(content):
+        return errors
+    source = text.read_text(errors="replace")
+    problems = [claim_problem(claim, source, content["access"]) for claim in content["claims"]]
+    return [f"claim {number}: {problem}" for number, problem in enumerate(problems) if problem]
+
+
 def body_heading(line: str) -> str | None:
     letters = unicodedata.normalize("NFKD", normalise(line))
     match = HEADING.fullmatch("".join(c for c in letters if not unicodedata.combining(c)).strip())
@@ -172,11 +186,12 @@ def text_problems(text: str, title: str, access: str = "full_text", need_body: b
     if access == "full_text":
         name = normalise(title)
         words = re.findall(r"[a-z0-9]{4,}", name) or re.findall(r"[^\W_]{4,}", name)
-        overlap = sum(word in body[:TITLE_WINDOW] for word in words) / max(len(words), 1)
+        parts = body[:TITLE_WINDOW], body[len(body) // 4 :] if "\f" in text else body
+        top, further_on = (sum(word in part for word in words) / max(len(words), 1) for part in parts)
         if not words:
             problems.append("no usable title to check against")
-        elif overlap < MIN_TITLE_OVERLAP:
-            problems.append(f"title words mostly absent ({overlap:.0%})")
+        elif top < MIN_TITLE_AT_TOP or further_on < MIN_TITLE_FURTHER_ON:
+            problems.append(f"title words mostly absent ({top:.0%} at the top, {further_on:.0%} further on)")
     if need_body:
         headings = body_headings(text)
         span = max(headings.values(), default=0) - min(headings.values(), default=0)
@@ -185,26 +200,18 @@ def text_problems(text: str, title: str, access: str = "full_text", need_body: b
     return problems
 
 
-def parser() -> argparse.ArgumentParser:
-    top = argparse.ArgumentParser(description="Check a record's fields, quotes and numbers against its saved text.")
-    top.add_argument("record", type=Path)
-    top.add_argument("--text", type=Path, required=True)
-    return top
-
-
 def main() -> int:
-    args = parser().parse_args()
-    record = json.loads(args.record.read_text())
-    if errors := record_errors(record):
-        print("\n".join(errors))
-        return 1
-    text = args.text.read_text(errors="replace")
-    problems = [claim_problem(claim, text, record["access"]) for claim in record["claims"]]
-    for number, problem in enumerate(problems):
-        if problem:
-            print(f"claim {number}: {problem}")
-    print(f"{problems.count('')} of {len(problems)} claims pass")
-    return int(any(problems))
+    argparse.ArgumentParser(
+        description="Check a record against the text of its paper. The plugin's hook runs this as each record is "
+        "written, and passes the path on stdin."
+    ).parse_args()
+    record = Path(json.load(sys.stdin)["tool_input"]["file_path"])
+    review = record.parent.parent
+    in_review = record.parent.name == "records" and (review / "brief.md").is_file()
+    problems = record_problems(record, review / "text" / f"{record.stem}.txt") if in_review else []
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 2 if problems else 0
 
 
 if __name__ == "__main__":

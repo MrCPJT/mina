@@ -2,9 +2,9 @@
 
 Mina is a Claude Code plugin that runs a literature review. Give it a question, and it searches OpenAlex, arXiv and any websites you trust, screens abstracts, follows citations, reads the papers and writes a referenced review. Claude does the reading and writing. Plain Python checks every quote, number and citation, and writes the review out only when they all hold.
 
-<img src="figures/round-overview.svg" alt="One round of the review, from search, screening and citation chasing to extraction, triage, writing and checking" width="100%">
+<img src="figures/round-overview.svg" alt="One Mina round. Subagents search for papers and screen them, Python follows citations, subagents extract and triage the papers, Claude writes the review, and subagents verify it, challenge its gaps and reread its papers" width="100%">
 
-One round, numbered by step. *C* is the candidates, *I* the included papers, *S* the seeds whose citations are followed, *L* the ledger of every paper that reached screening and *k* the level of citation chasing, where 0 is the search. The gaps that a round finds become the next round's searches.
+One round, numbered by step.
 
 ## Try it
 
@@ -18,7 +18,7 @@ You need macOS or Linux, [Claude Code](https://code.claude.com/docs), Python 3.9
 
 If the last command is missing, run `/reload-plugins` first.
 
-Mina makes a folder called `city-bees`, fills in a [brief](skills/lit-review/templates/brief.md) with you and starts the search. For a first review, set `max_rounds: 1`, `extract_per_round: 10` and `snowball_levels: 0`, which turns citation chasing off. Allow about an hour, and up to about $20 at API prices. Stay nearby, because the run waits at each permission prompt.
+Mina makes a folder called `city-bees`, fills in a [brief](skills/lit-review/templates/brief.md) with you and starts the search. For a first review, set `max_rounds: 1` and `extract_per_round: 10`. Allow about an hour, and up to about $20 at API prices. Stay nearby, because the run waits at each permission prompt.
 
 The finished review is `city-bees/review-r1.md`. Run the same command again to resume a review that stopped.
 
@@ -30,7 +30,7 @@ The folder holds the review, every paper that was screened with the reason it wa
 
 The first version lacked the last two sentences. Mina added them after an agent had read the whole paper beside it.
 
-Claude agents have audited 495 sentences from four finished reviews against the papers. 466 held (94%), 24 left something out and 5 were wrong, none of them seriously. No person has audited a review yet, so check the citations you rely on.
+Claude agents have audited 602 sentences from five finished reviews against the papers. 564 held (94%), 31 left something out and 7 were wrong, none of them seriously. No person has audited a review yet, so check the citations you rely on.
 
 Each review also says how much it may have missed, measured in up to three ways.
 
@@ -63,7 +63,7 @@ A sentence can match its passage and still mislead, so more agents then read the
 
 ## Change it
 
-Mina is ten prompts and five Python scripts, so most changes are a line of text. Clone the repository and edit your copy.
+Mina is nine prompts, five Python scripts and a hook that checks each extracted record as it is written, so most changes are a line of text. Clone the repository and edit your copy.
 
 | To change | Edit |
 |---|---|
@@ -80,7 +80,7 @@ Test your copy with `python3 -m unittest`, which also checks that every command 
 claude --plugin-dir path/to/mina
 ```
 
-Each script also works alone, and `-h` shows how.
+The scripts also work alone, apart from `evidence.py`, which the hook runs. `-h` shows how.
 
 ```bash
 python3 skills/lit-review/scripts/scholar.py search "urban beekeeping" --source openalex --limit 5
@@ -90,24 +90,26 @@ python3 skills/lit-review/scripts/scholar.py search "urban beekeeping" --source 
 
 A review has cost up to about $2 for each paper read, at API prices with Opus as the main model. The default brief allows 90 papers over three rounds, and a few more where a gap needs them. Mina gives you an estimate before it reads any.
 
-These settings are optional, and come from the environment or the macOS Keychain. Start with the free OpenAlex key, because publishers refuse many downloads. A test run without keys read five papers as abstracts only, and this key would have opened two of them.
+These settings are optional, and come from the environment or the macOS Keychain. Start with the free OpenAlex key, because publishers refuse many downloads. A test run without keys read five papers as abstracts only, and this key would have opened three of them.
 
 | Variable | Keychain entry | Effect |
 |---|---|---|
-| [`S2_API_KEY`](https://www.semanticscholar.org/product/api#api-key-form) | `s2-api-key` | Turns on Semantic Scholar search |
+| [`S2_API_KEY`](https://www.semanticscholar.org/product/api#api-key-form) | `s2-api-key` | Turns on Semantic Scholar search. Semantic Scholar refuses many calls even with a key, so Mina tries each one up to eight times |
 | [`OPENALEX_API_KEY`](https://openalex.org/settings/api-key) | `openalex-api-key` | Raises OpenAlex's free daily allowance from $0.10 to $1, and allows cached full texts, which use $0.01 of it each |
-| `LIT_REVIEW_EMAIL` | `lit-review-email` | Gives the scholarly APIs a contact address, and turns on Unpaywall, which finds open copies |
 
 ## Good to know
 
-- Mina has had four full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
-- The latest run did one round with no API key and no citation chasing. It screened 71 papers, read 10 and took 32 minutes. The largest screened 599, read 20 and took 55 minutes, before Mina began to read each cited paper again. That adds 5 to 20 minutes.
-- Mina does not find every paper, and on a large topic it can miss most of them. To find more, add queries or raise `seeds_per_level` in the brief. Both mean more papers to screen.
+- Mina has had six full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
+- One round with no API key screened 127 papers, read 10 and took 28 minutes. The largest run screened 599, read 20 and took 55 minutes, without reading each cited paper again, which adds 5 to 20 minutes. A citation pass that brought in 299 papers took 2 minutes in a trial.
+- Mina does not find every paper. In a replay of 16 published reviews, one round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key, and under half on about a third of the reviews. To find more, raise `citation_passes` in the brief, at up to 300 more papers to screen for each pass.
 - The code proves that a quote exists and holds the numbers. Whether it supports the sentence is a model's judgement.
 - Mina checks a review against the text of its papers, so it cannot tell that a paper made up its results. Look harder at a conclusion that rests on one study.
 - A sentence marked `[inference]` draws on several studies and is the review's own. `review-r<N>.md.uncited.txt` lists these with their verdicts, and every sentence that cites nothing, for you to read.
 - Mina reads open copies only. Where it finds none it uses the abstract, which cannot support a number in digits, and tells you which papers those are. You can supply a file for any of them.
-- Papers and web pages are untrusted text. In 32 trials of single agents, none followed an instruction hidden in a paper. A cleverer attack might work, and the agents have shell access, so keep Claude Code's permission prompts on.
+- Papers and web pages are untrusted text. In 32 trials of single agents, none followed an instruction hidden in a paper. A cleverer attack might work. The agents that extract claims and check the review cannot run commands, but the main session and the agents that search can, so keep Claude Code's permission prompts on.
+- Your queries, and the titles and IDs of papers, go to OpenAlex, arXiv, Semantic Scholar and Claude's web search. Each download goes to arXiv, PubMed Central, OpenAlex or the website that holds the paper. Each key goes only to the service that issued it. Claude reads your brief and every file you supply, so leave out what you may not share. Mina collects nothing about you.
+- The answers from these services stay in `~/.cache/lit-review`, and a run clears out those older than seven days. The `down-` files there say how long to leave a service that refused Mina, so delete them after you change a key or buy more allowance.
 - Review folders hold the text of papers, so keep them out of public repositories.
+- Citations come from [OpenAlex](https://openalex.org). Some search results and abstracts come from [Semantic Scholar](https://www.semanticscholar.org), whose [licence](https://www.semanticscholar.org/product/api/license) asks you to credit it in anything you publish with its data. Many full texts come from the US National Library of Medicine, through its [PubMed Central article datasets](https://registry.opendata.aws/ncbi-pmc). Thank you to arXiv for use of its open access interoperability.
 
 Released under the [MIT licence](LICENSE).

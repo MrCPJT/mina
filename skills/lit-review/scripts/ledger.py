@@ -22,10 +22,25 @@ ADVANCE = {"include", "unclear"}
 STATUSES = ["found", "screened", "extracted", "kept", "dropped"]
 MIN_TITLE_CHARS = 12
 CITATION_YEAR = re.compile(r"^\s*(?:19|20)\d{2}[a-z]?\.\s+(?=\S)")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
+INVISIBLE = re.compile(r"[\xad\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
+SHELL_ACTIVE = set(' "$`\\')
+
+
+def visible(text: str) -> str:
+    return CONTROL.sub(" ", INVISIBLE.sub("", text))
+
+
+def one_line(text: str | None) -> str:
+    return " ".join(visible(text or "").split())
+
+
+def shell_safe(text: str) -> bool:
+    return text.isprintable() and not SHELL_ACTIVE & set(text)
 
 
 def warn(message: str) -> None:
-    print(message, file=sys.stderr)
+    print(visible(message), file=sys.stderr)
 
 
 def show(row: dict) -> None:
@@ -155,8 +170,8 @@ def cmd_ingest(args: argparse.Namespace) -> int:
                 merged += 1
             else:
                 key = new_key(row)
-                if not key or not row.get("title"):
-                    warn(f"{path}: skipped row without key or title")
+                if not key or not row.get("title") or not shell_safe(key):
+                    warn(f"{path}: skipped a row that lacks a title, or a key that is safe in a shell: {key}")
                     continue
                 papers[key] = {"key": key, "status": "found", "added": now()}
                 added += 1
@@ -165,14 +180,6 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     save(args.ledger, ledger)
     print(f"added {added}, merged {merged}, total {len(papers)}")
     return 0
-
-
-def cmd_new(args: argparse.Namespace) -> None:
-    index = Index(load(args.ledger, missing_ok=True)["papers"])
-    for row in read_rows(args.file):
-        if not index.find(row):
-            index.add(new_key(row) or "", row)
-            show(row)
 
 
 def cmd_set(args: argparse.Namespace) -> None:
@@ -302,7 +309,6 @@ def parser() -> argparse.ArgumentParser:
     ingest.add_argument("--origin", help="the origin of rows that name none")
     ingest.add_argument("--round", type=int)
     ingest.add_argument("--expect", metavar="FILE", help="merge nothing unless the keys are exactly those of FILE")
-    command("new", cmd_new, "print the rows of a file that the ledger lacks", "file")
     command("set", cmd_set, "update one paper", "key").add_argument("pairs", nargs="+", metavar="field=value")
     listing = command("list", cmd_list, "print papers, best first")
     listing.add_argument("--status", choices=STATUSES)

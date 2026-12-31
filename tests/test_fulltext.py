@@ -1,8 +1,14 @@
+import argparse
+import contextlib
 import http.client
+import io
 import json
+import socket
 import subprocess
 import sys
+import time
 import unittest
+import urllib.error
 from unittest import mock
 
 import fulltext
@@ -58,6 +64,11 @@ class XmlTest(unittest.TestCase):
         lines = ["Hives held 10^6 cells (p=0.04).", "Hive | 2022 | 2023", "North | | 14 kg"]
         self.assertEqual(fulltext.bytes_to_text(jats.encode(), "beans.xml").split("\n\n"), lines)
 
+    def test_a_file_that_defines_its_own_entities_is_refused(self) -> None:
+        for rule in ('<!ENTITY a "aaaa">', '<!ATTLIST p x CDATA "aaaa">'):
+            with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "of its own"):
+                fulltext.bytes_to_text(f"<!DOCTYPE article [{rule}]><article/>".encode(), "beans.xml")
+
     def test_tei_keeps_table_captions_and_rows(self) -> None:
         table = "<table><row><cell>North</cell><cell/><cell>14</cell></row></table>"
         tei = f"<TEI><figure><head>Table 1</head><figDesc>Honey</figDesc>{table}</figure></TEI>"
@@ -86,7 +97,6 @@ class FetchCase(FolderCase):
         for owner, name, value in (
             (fulltext, "download", self.download),
             (fulltext, "openalex_copies", lambda work: (self.copies, "", [CACHED])),
-            (fulltext, "europepmc_id", lambda doi: ""),
             (fulltext, "s2_copies", lambda key: []),
             (scholar, "paper", mock.Mock(return_value={"title": TITLE, "abstract": ABSTRACT})),
             (scholar, "secret", lambda service: ""),
@@ -139,8 +149,9 @@ class FetchTest(FetchCase):
 
     def test_an_error_of_any_type_moves_on_to_the_next_copy(self) -> None:
         for page, error in (
-            (http.client.InvalidURL("bad url"), "InvalidURL: bad url"),
-            (http.client.IncompleteRead(b""), "IncompleteRead"),
+            (http.client.BadStatusLine("run this"), "BadStatusLine\n"),
+            (urllib.error.HTTPError("", 404, "run this", {}, None), "HTTP 404\n"),
+            (ValueError("x" * 999), f"ValueError: {'x' * 200}\n"),
             (b"%PDF-1.4", "ValueError: reading PDFs needs pdftotext"),
         ):
             with self.subTest(error=error), mock.patch.object(fulltext.shutil, "which", return_value=None):
@@ -149,13 +160,47 @@ class FetchTest(FetchCase):
                 self.assertEqual(self.saved(), ("full_text", OPEN[1]))
 
     def test_the_pdf_that_a_page_names_is_tried_before_the_page(self) -> None:
-        for pdf, asked in (("/full.pdf", ["https://a.example/full.pdf"]), ("file:///notes.txt", [])):
-            with self.subTest(pdf=pdf):
+        for tag, asked in (
+            ('<meta name="citation_pdf_url" content="/full.pdf">', ["https://a.example/full.pdf"]),
+            ('<meta content="/full.pdf" name=citation_pdf_url>', ["https://a.example/full.pdf"]),
+            ('<meta name="citation_pdf_url" content="file:///notes.txt">', []),
+        ):
+            with self.subTest(tag=tag):
                 self.asked.clear()
-                head = f'<head><meta name="citation_pdf_url" content="{pdf}"></head>'
+                head = f"<head>{tag}</head>"
                 self.pages = {OPEN[0]: f"<html>{head}<pre>{PAPER}</pre></html>".encode(), "file:///notes.txt": PAPER}
                 self.assertEqual(self.fulltext("fetch", KEY)[0], 0)
                 self.assertEqual((self.saved(), self.asked), (("full_text", OPEN[0]), [OPEN[0], *asked]))
+
+    def test_a_chain_of_pdf_links_is_followed_once(self) -> None:
+        for n in range(1, 9):
+            self.pages[f"https://a.example/{n}"] = f'<meta name="citation_pdf_url" content="/{n + 1}">'
+        self.fulltext("fetch", KEY)
+        self.assertEqual(self.asked, ["https://a.example/1", "https://a.example/2", *OPEN[1:]])
+
+    def test_a_copy_that_takes_too_long_is_given_up(self) -> None:
+        self.pages = {OPEN[0]: b"%PDF-1.4", OPEN[1]: PAPER}
+        slow = mock.patch.object(fulltext, "pdf_to_text", lambda _: time.sleep(9))
+        with slow, mock.patch.object(fulltext, "COPY_SECONDS", 0.05):
+            self.assertIn(f"{OPEN[0]} failed: SourceDown: a slow site: stopped after", self.fulltext("fetch", KEY)[2])
+            self.assertEqual(self.saved(), ("full_text", OPEN[1]))
+            del self.pages[OPEN[1]]
+            code, _, err = self.fulltext("fetch", KEY)
+        self.assertEqual((code, self.saved()[0]), (5, "abstract"))
+        self.assertIn("no full text, and no answer from a slow site; fetch it again later", err)
+
+    def test_an_address_is_quoted(self) -> None:
+        self.copies = ["https://a.example/Übung 1"]
+        self.fulltext("fetch", KEY)
+        self.assertEqual(self.asked, ["https://a.example/%C3%9Cbung%201"])
+
+    def test_the_saved_text_and_its_name_are_clean(self) -> None:
+        key = f"url:https://lab.example/{'é' * 200}"
+        for body, kept in (("Be\u200bans\xad", "Beans"), ("a\x01b\ud83d", "a b ")):
+            with self.subTest(body=body), contextlib.redirect_stdout(io.StringIO()):
+                fulltext.save(argparse.Namespace(key=key, out=self.folder), body, "full_text", "test")
+                (path,) = self.folder.glob("url_*.txt")
+                self.assertEqual((path.read_text(), len(path.stem.encode()) <= 200), (kept, True))
 
     def test_without_full_text_the_abstract_comes_from_a_source_and_not_the_ledger(self) -> None:
         self.pages[OPEN[0]] = LANDING_PAGE
@@ -177,8 +222,8 @@ class FetchTest(FetchCase):
                 out = run(fulltext, "fetch", *argv, "--out", self.folder)[1]
                 self.assertIn(f"access full_text, {len(PAPER)} characters, from {source}\n", out)
 
-    def test_only_open_copies_are_requested(self) -> None:
-        self.copies = []
+    def test_a_site_that_bars_scripts_is_left_alone(self) -> None:
+        self.copies = ["https://pmc.ncbi.nlm.nih.gov/articles/PMC1/", "https://www.semanticscholar.org/reader/1"]
         self.assertEqual(self.fulltext("fetch", KEY)[0], 0)
         self.assertEqual((self.saved()[0], self.asked), ("abstract", []))
 
@@ -205,13 +250,24 @@ class OutageTest(FetchCase):
         self.pages[OPEN[0]] = DOWN
         code, _, err = self.fulltext("fetch", KEY)
         self.assertEqual((code, self.saved()[0]), (5, "abstract"))
-        self.assertIn(f"UNAVAILABLE {KEY}: no full text, and arxiv down; fetch it again later\n", err)
+        self.assertIn(f"UNAVAILABLE {KEY}: no full text, and no answer from arxiv; fetch it again later\n", err)
 
     def test_a_lookup_that_was_down_counts_too(self) -> None:
         with mock.patch.object(fulltext, "openalex_copies", side_effect=scholar.SourceDown("openalex: gave up")):
             code, _, err = self.fulltext("fetch", KEY)
         self.assertEqual(code, 5)
-        self.assertIn("and openalex down", err)
+        self.assertIn("no answer from openalex;", err)
+
+    def test_a_site_that_never_answers_counts_too(self) -> None:
+        for error, expected in (
+            (socket.timeout("timed out"), 5),
+            (urllib.error.URLError(socket.timeout("timed out")), 5),
+            (urllib.error.URLError("no route"), 0),
+            (subprocess.TimeoutExpired("pdftotext", 15), 0),
+        ):
+            with self.subTest(error=error):
+                self.pages[OPEN[0]] = error
+                self.assertEqual(self.fulltext("fetch", KEY)[0], expected)
 
     def test_full_text_from_another_source_exits_0(self) -> None:
         self.pages = {OPEN[0]: DOWN, OPEN[1]: PAPER}
@@ -224,38 +280,117 @@ class OutageTest(FetchCase):
 
 
 class SourceTest(unittest.TestCase):
-    def test_a_publisher_is_sent_neither_the_contact_address_nor_a_key(self) -> None:
-        secret = mock.patch.object(scholar, "secret", return_value="a@example.org")
-        for url in ("https://publisher.example/1", "https://eartharxiv.org/1"):
+    def test_a_publisher_is_sent_the_name_of_the_tool_and_no_key(self) -> None:
+        for url in ("https://publisher.example/1", "https://eartharxiv.org/1", f"{fulltext.PMC}.lab.example/1"):
             with (
                 self.subTest(url=url),
-                secret,
+                mock.patch.object(scholar, "secret", return_value="key"),
                 mock.patch.object(fulltext.OPENER, "open", side_effect=OSError) as opened,
             ):
                 self.assertRaises(OSError, fulltext.download, url)
                 request = opened.call_args.args[0]
-                self.assertEqual((request.full_url, request.headers), (url, {"User-agent": scholar.USER_AGENT}))
+                self.assertEqual(request.full_url, url)
+                self.assertEqual(request.header_items(), [("User-agent", scholar.USER_AGENT)])
 
-    def test_arxiv_and_europe_pmc_share_the_cache_and_the_breaker(self) -> None:
-        for url, source in (
-            ("https://arxiv.org/html/2401.00001", "arxiv"),
-            (f"{fulltext.EUROPEPMC}/PMC1/fullTextXML", "europepmc"),
+    def test_only_the_web_is_asked_or_the_stand_in_address_of_a_vpn(self) -> None:
+        for peer, proxies, refused in (
+            ("127.0.0.1", {}, True),
+            ("10.0.0.1", {"https": "http://127.0.0.1:9"}, True),
+            ("198.18.0.7", {}, False),
+            ("8.8.8.8", {}, False),
+        ):
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler(proxies), fulltext.PublicWeb)
+            wire = mock.Mock(**{"getpeername.return_value": (peer, 80)})
+            wire.makefile.return_value = io.BytesIO(b"HTTP/1.1 200 OK\r\n\r\nBeans")
+            with (
+                self.subTest(peer=peer, proxies=proxies),
+                mock.patch.object(fulltext, "OPENER", opener),
+                mock.patch.object(socket, "create_connection", return_value=wire),
+            ):
+                if refused:
+                    self.assertRaisesRegex(ValueError, "on this computer", fulltext.download, "http://lab.example/")
+                    wire.sendall.assert_not_called()
+                else:
+                    self.assertEqual(fulltext.download("http://lab.example/"), (b"Beans", ""))
+
+    def test_a_proxy_is_asked_only_for_names_that_lead_to_the_web_or_are_unknown_here(self) -> None:
+        for ip, refused in (("127.0.0.1", True), ("::1", True), ("8.8.8.8", False), (None, False)):
+            known = {"return_value": [(0, 0, 0, "", (ip, 0))]} if ip else {"side_effect": socket.gaierror}
+            for url in ("http://lab.example:8080/", "https://lab.example:8080/"):
+                request = scholar.request(url)
+                request.set_proxy("127.0.0.1:9", "http")
+                with (
+                    self.subTest(ip=ip, url=url),
+                    mock.patch.object(socket, "getaddrinfo", **known) as lookup,
+                    mock.patch.object(urllib.request.AbstractHTTPHandler, "do_open") as opened,
+                ):
+                    if refused:
+                        with self.assertRaisesRegex(ValueError, "on this computer"):
+                            fulltext.PublicWeb().do_open(http.client.HTTPConnection, request)
+                        opened.assert_not_called()
+                    else:
+                        fulltext.PublicWeb().do_open(http.client.HTTPConnection, request)
+                        opened.assert_called_once_with(http.client.HTTPConnection, request)
+                    self.assertEqual(lookup.call_args.args[0], "lab.example")
+
+    def test_an_address_names_its_host_in_plain_letters(self) -> None:
+        plain = ("https://lab-1.example:8080/1", "HTTP://Papers.Lab_1.Example/1", "http://lab.example")
+        for url in plain:
+            with self.subTest(url=url):
+                self.assertTrue(fulltext.may_open(url))
+        for url in (
+            "http://localhost/1",
+            "http://%6cab.example/1",
+            "http://:4000/1",
+            "http:///1",
+            "http://127.0.0.1/1",
+            "http://0177.0.0.01/1",
+            "http://[::1]/1",
+            "http://lab.example./1",
+            "http://lab.example:x/1",
+            "http://lab.exämple/1",
+            "http://127.0.0.1@lab.example/1",
+            "http://127.0.0.1\\@lab.example/1",
+            "http://lab.example?@127.0.0.1/1",
+            "http://lab.example#@127.0.0.1/1",
+            "ftp://lab.example/1",
+            "see http://lab.example/1",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(fulltext.may_open(url))
+
+    def test_a_redirect_leads_only_where_scripts_may_go(self) -> None:
+        for url in ("ftp://lab.example/1", "https://www.ncbi.nlm.nih.gov/pmc/1", "https://doi.org/10.48550/arxiv.1"):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "scripts may not open"):
+                request = scholar.request("https://lab.example/")
+                fulltext.Redirects().http_error_308(request, None, 308, "", {"location": url})
+
+    def test_arxiv_and_pmc_share_the_cache_and_the_breaker(self) -> None:
+        xml = f"{fulltext.PMC}/PMC1.1/PMC1.1.xml"
+        for url, asked, source in (
+            ("http://arXiv.org:80/html/2401.00001", "https://export.arxiv.org/html/2401.00001", "arxiv"),
+            (xml, xml, "pmc"),
         ):
             with self.subTest(source=source), mock.patch.object(scholar, "get", return_value=b"text") as get:
                 self.assertEqual(fulltext.download(url), (b"text", ""))
-                get.assert_called_with(url, source)
+                get.assert_called_with(asked, source)
 
-    def test_openalex_gives_only_the_copies_it_lists_as_open(self) -> None:
-        places = [{"is_oa": is_open, "pdf_url": f"https://{is_open}.example/1"} for is_open in (False, True)]
-        work = {"locations": places, "ids": {"pmcid": "https://www.ncbi.nlm.nih.gov/pmc/articles/123/"}}
-        with mock.patch.object(scholar, "ask_openalex", return_value=work):
-            self.assertEqual(fulltext.openalex_copies("W1"), (["https://True.example/1"], "PMC123", []))
+    def test_openalex_gives_the_copies_it_lists_as_open_and_the_pmc_number(self) -> None:
+        for number, copy, pmcid in (
+            ("https://www.ncbi.nlm.nih.gov/pmc/articles/123/", "https://lab.example/1", "PMC123"),
+            (None, "https://pmc.ncbi.nlm.nih.gov/articles/PMC456/", "PMC456"),
+            (None, "https://lab.example/articles/789", ""),
+        ):
+            places = [{"is_oa": True, "pdf_url": copy}, {"is_oa": False, "pdf_url": "https://closed.example/1"}]
+            work = {"locations": places, "ids": {"pmcid": number}}
+            with self.subTest(copy=copy), mock.patch.object(scholar, "ask_openalex", return_value=work):
+                self.assertEqual(fulltext.openalex_copies("W1"), ([copy], pmcid, []))
 
-    def test_a_failed_lookup_hides_the_key_and_the_address(self) -> None:
-        error = http.client.InvalidURL("/works/a b?email=reader&api_key=secret")
-        with mock.patch.object(fulltext, "warn") as warn:
-            self.assertIsNone(fulltext.Fetch({"key": KEY}).attempt("openalex", mock.Mock(side_effect=error)))
-        warn.assert_called_with("openalex failed: InvalidURL: /works/a b?email=REDACTED&api_key=REDACTED")
+    def test_the_newest_version_on_pmc_comes_first(self) -> None:
+        listing = b"<Prefix>PMC1.</Prefix><Prefix>PMC1.1/</Prefix><Prefix>PMC1.2/</Prefix>"
+        with mock.patch.object(scholar, "get", return_value=listing):
+            names = [url.rsplit("/", 1)[1] for url in fulltext.pmc_copies("PMC1")]
+        self.assertEqual(names, ["PMC1.2.xml", "PMC1.1.xml"])
 
 
 class AddTest(FetchCase):

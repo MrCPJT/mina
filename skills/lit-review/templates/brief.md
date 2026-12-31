@@ -57,7 +57,6 @@ Relevant papers you already know. Search must find them and screening must inclu
 ## Limits
 
 - max_rounds: 3
-- snowball_levels: 2
-- seeds_per_level: 3
+- citation_passes: 3
 - extract_per_round: 30
 - min_new_includes: 3

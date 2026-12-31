@@ -13,7 +13,7 @@ from tests import ROOT
 SKILLS = sorted(ROOT.glob("skills/*/SKILL.md"))
 AGENTS = sorted(ROOT.glob("agents/*.md"))
 PROMPTS = {path: path.read_text() for path in SKILLS + AGENTS}
-UNQUOTED = re.compile(r"<(?:N|n|k|level|[a-z]+(?:\|[a-z]+)+)>")
+UNQUOTED = re.compile(r"<(?:N|n|k|[a-z]+(?:\|[a-z]+)+)>")
 
 
 class ManifestTest(unittest.TestCase):
@@ -57,6 +57,16 @@ class PromptTest(unittest.TestCase):
                     used.add((name, argv[0]))
                     offered |= {(name, command) for command in commands[1].split(",")}
         self.assertEqual(used, offered)
+
+    def test_the_hook_checks_each_record_that_an_agent_writes_or_edits(self) -> None:
+        (group,) = json.loads((ROOT / "hooks/hooks.json").read_text())["hooks"]["PostToolUse"]
+        self.assertEqual(group["matcher"], "Write|Edit")
+        self.assertEqual(
+            {hook["if"] for hook in group["hooks"]}, {f"{tool}(**/records/*.json)" for tool in ("Write", "Edit")}
+        )
+        for hook in group["hooks"]:
+            path = re.fullmatch(r'python3 "\$\{CLAUDE_PLUGIN_ROOT\}/([\w./-]+)"', hook["command"])
+            self.assertTrue((ROOT / path[1]).is_file())
 
     def test_no_skill_holds_a_dollar_amount_that_claude_code_would_replace(self) -> None:
         for path in SKILLS:

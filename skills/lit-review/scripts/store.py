@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -66,13 +67,14 @@ MARKER = re.compile(r"\[\[(c-[0-9a-f]{10})\]\]")
 MALFORMED_MARKER = re.compile(r"\[\[[^\]\n]*\]*|\bc-[0-9a-f]{6}\w*", re.IGNORECASE)
 NAMES = r"\b[^\W\d_a-z][\w'’-]+(?:,? et al\.?(?:['’]s)?| (?:and|&) [\w'’-]+)?"
 TYPED_CITATION = re.compile(rf"\((?:[^()]*\W)?{NAMES},? \d{{4}}[a-z]?\)|{NAMES} \(\d{{4}}[a-z]?\)")
+MARKUP = re.compile(r"<(?=[a-z/!?])(?!/?(?:i|b|em|sub|sup)>)|\](?=[(\[:])", re.IGNORECASE)
 TYPED_LINK = re.compile(r"\]\(|\b(?:https?://|www\.|doi\.org/|arxiv:\d|10\.\d{4,}/)", re.IGNORECASE)
 GROUP_AUTHOR = re.compile(
     r"\b(?:jr|of|for|and|organi[sz]ation|collaborat\w+|consortium|group|team|network|investigators)\b", re.IGNORECASE
 )
 
 INFERENCE = re.compile(r"^[*_]{0,2}\[inference\][*_]{0,2}")
-SEARCH_LINE = re.compile(r"(?m)^[ \t]*(?:QUERIES|SEEDS|CHALLENGED):.*\n?")
+SEARCH_LINE = re.compile(r"(?m)^[ \t]*(?:QUERIES|CHALLENGED):.*\n?")
 GAP_LABEL = re.compile(r"(?m)^[ \t]*(?:GAP|WHY_IT_MATTERS): *")
 RELIABILITY = re.compile(r"##?\s*reliability", re.IGNORECASE)
 HEADING_NUMBER = re.compile(r"^#+\s*(?:\d+\.[\d.]*\s+)?")
@@ -144,7 +146,7 @@ def cmd_ingest(db: sqlite3.Connection, args: argparse.Namespace) -> int:
         paper["url"] = f"https://doi.org/{entry['doi']}"
     db.execute(
         "INSERT OR REPLACE INTO papers VALUES (:key, :title, :year, :authors, :venue, :url, :access, :text_path)",
-        {**paper, "text_path": str(args.text.resolve())},
+        {**paper, "text_path": os.path.relpath(args.text.resolve())},
     )
     claims = {claim_id(key, claim): claim for claim in record["claims"]}
     for (old,) in db.execute("SELECT id FROM claims WHERE key = ?", (key,)).fetchall():
@@ -350,8 +352,12 @@ def paper_label(paper: Mapping) -> str:
     return f"{who} {paper['year'] or 'n.d.'}"
 
 
+def literal(text: str) -> str:
+    return MARKUP.sub(lambda mark: "&lt;" if mark[0] == "<" else "&#93;", " ".join(text.split()))
+
+
 def cell(text: str) -> str:
-    return text.replace("|", "/").replace("\n", " ").strip()
+    return literal(text).replace("|", "/")
 
 
 def render(db: sqlite3.Connection, review: str) -> str:
@@ -364,7 +370,7 @@ def render(db: sqlite3.Connection, review: str) -> str:
             twins = sum(other["label"] == label for other in papers.values())
             letter = chr(ord("a") + twins) if twins else ""
             papers[key] = {**paper, "label": label, "year": f"{paper['year'] or 'n.d.'}{letter}"}
-        return paper_label(papers[key]) + (", web" if is_web(key) else "")
+        return literal(paper_label(papers[key])) + (", web" if is_web(key) else "")
 
     def cite_run(run: re.Match[str]) -> str:
         return f"({'; '.join(dict.fromkeys(map(cite, MARKER.findall(run[0]))))})"
@@ -374,15 +380,17 @@ def render(db: sqlite3.Connection, review: str) -> str:
     cited = sorted(papers.values(), key=paper_label)
     for paper in (paper for paper in cited if not is_web(paper["key"])):
         authors, venue = paper["authors"] or "Unknown authors", f" {paper['venue']}." if paper["venue"] else ""
-        lines.append(f"- {authors} ({paper['year']}). {paper['title']}.{venue} {paper['url'] or paper['key']}")
+        details = f"{authors} ({paper['year']}). {paper['title']}.{venue} {paper['url'] or paper['key']}"
+        lines.append(f"- {literal(details)}")
     pages = [paper for paper in cited if is_web(paper["key"])]
     if pages:
         lines += ["", "## Web sources", "", "Pages found by web search. They are not peer-reviewed papers.", ""]
         lines += ["| Cited as | Page | Published by |", "|---|---|---|"]
     for page in pages:
-        link = f"[{cell(page['title'])}]({page['url'] or page['key'][4:]})"
+        title = cell(page["title"]).replace("[", "&#91;").replace("]", "&#93;")
+        link = f"[{title}]({cell(page['url'] or page['key'][4:])})"
         publisher = cell(page["venue"] or page["authors"] or "not stated")
-        lines.append(f"| {paper_label(page)}, web | {link} | {publisher} |")
+        lines.append(f"| {cell(paper_label(page))}, web | {link} | {publisher} |")
     return "\n".join(lines) + "\n"
 
 

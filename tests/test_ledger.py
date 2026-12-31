@@ -21,7 +21,7 @@ def paper(n: int, **fields) -> dict:
 PAPERS = [
     paper(1, decision="include", origins=["known", "finder:r1"]),
     paper(2, decision="include", status="extracted", origins=["finder:r1"]),
-    paper(3, decision="unclear", origins=["snowball:L1:x:refs"]),
+    paper(3, decision="unclear", origins=["links:r1"]),
     paper(4, decision="exclude", origins=["finder:r1"]),
 ]
 
@@ -77,8 +77,8 @@ class IngestTest(LedgerCase):
         return self.stored()
 
     def test_the_origin_flag_fills_in_for_a_row_that_has_none(self) -> None:
-        papers = self.ingest([paper(1), paper(2, origin="snowball:L1:x:refs")])
-        self.assertEqual([paper["origins"] for paper in papers.values()], [["finder:r1:q"], ["snowball:L1:x:refs"]])
+        papers = self.ingest([paper(1), paper(2, origin="links:r1")])
+        self.assertEqual([paper["origins"] for paper in papers.values()], [["finder:r1:q"], ["links:r1"]])
 
     def test_an_unknown_decision_becomes_pending(self) -> None:
         entry = self.ingest([paper(1, decision="maybe")])[key(1)]
@@ -129,7 +129,13 @@ class IngestTest(LedgerCase):
             ({"key": None, "title": "Short"}, []),
         ):
             self.assertEqual(list(self.ingest([row])), expected)
-        self.assertIn("skipped row without key or title", self.said[1])
+        self.assertIn("skipped a row that lacks a title", self.said[1])
+
+    def test_a_key_that_the_shell_would_act_on_is_refused(self) -> None:
+        for sign in (" ", "$(ls)", "`ls`", '"', "\\", "\n", "\x1b"):
+            with self.subTest(sign=sign):
+                self.assertEqual(self.ingest([{"key": f"url:https://x.org/{sign}", "title": "Bees"}]), {})
+                self.assertIn("safe in a shell: url:https://x.org/", self.said[1])
 
 
 class ExpectTest(LedgerCase):
@@ -152,7 +158,7 @@ class ExpectTest(LedgerCase):
 
 
 class CommandTest(LedgerCase):
-    def test_only_ingest_and_new_accept_a_missing_ledger(self) -> None:
+    def test_only_ingest_accepts_a_missing_ledger(self) -> None:
         rows = self.rows([paper(1)])
         self.path.unlink()
         for argv in (
@@ -165,14 +171,8 @@ class CommandTest(LedgerCase):
         ):
             with self.subTest(command=argv[0]):
                 self.assertEqual(self.ledger(*argv), (f"no ledger at {self.path}", "", ""))
-        self.assertEqual(json.loads(self.ledger("new", rows)[1]), paper(1))
         self.assertEqual(self.ledger("ingest", rows)[0], 0)
         self.assertEqual(list(self.stored()), [key(1)])
-
-    def test_new_prints_each_paper_the_ledger_lacks_once(self) -> None:
-        short = [{"key": "doi:10.1/a", "title": "City bees"}, {"key": "doi:10.2/b", "title": "City bees"}]
-        lines = self.ledger("new", self.rows([paper(1), paper(20), paper(20), *short]))[1].splitlines()
-        self.assertEqual([json.loads(line)["key"] for line in lines], [key(20), "doi:10.1/a", "doi:10.2/b"])
 
     def test_list_filters_and_puts_the_best_first(self) -> None:
         both = {"status": "screened", "decision": "include"}

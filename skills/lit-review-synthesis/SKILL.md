@@ -40,7 +40,6 @@ A key that starts with `url:` is a web page. Cite a paper instead when one state
    GAP: [one sentence: what this review found no study of]
    WHY_IT_MATTERS: [one sentence tied to the question]
    QUERIES: [2–4 search queries, separated by " | "]
-   SEEDS: [keys of kept papers whose citations may lead to the answer, or none]
    ```
 
    Drop a gap from an earlier round when this round's sources answer it.
@@ -48,7 +47,7 @@ A key that starts with `url:` is a web page. Cite a paper instead when one state
    - Round 1's recall is the held-out figure. A later round's is not held out. Say so if recall was not measured.
    - The disagreement rate says how often two models differ, and not how often the first was wrong.
    - Say how many included papers were not read, and name those you were given.
-   - Name each gap by its subject and each deferred paper by its title.
+   - Name each gap by its subject.
 
    Do not turn a weak number into reassurance, or describe the papers the search missed. At 60% recall, it probably missed two papers in five.
 6. **Conclusion**, with the state of knowledge as it stands.

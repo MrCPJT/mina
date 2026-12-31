@@ -2,11 +2,18 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import html
+import http.client
+import io
+import ipaddress
 import json
 import re
 import shutil
+import signal
+import socket
+import string
 import subprocess
 import sys
 import urllib.error
@@ -22,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scholar
 from evidence import text_problems
-from ledger import load, warn
+from ledger import load, visible, warn
 
 HELP = """\
 exit codes, each with a line on stderr:
@@ -32,17 +39,18 @@ exit codes, each with a line on stderr:
 """
 
 ARXIV_HOSTS = {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}
-OPENALEX_CACHE = "content.openalex.org"
-EUROPEPMC = "https://www.ebi.ac.uk/europepmc/webservices/rest"
-UNPAYWALL = "https://api.unpaywall.org/v2"
-TIMEOUT = 60
-MAX_BYTES = 60_000_000
+PMC = "https://pmc-oa-opendata.s3.amazonaws.com"
+WEB_ADDRESS = re.compile(r"https?://(?:[\w-]+\.)+[a-z][\w-]*(?::\d+)?(?:/|$)", re.ASCII | re.IGNORECASE)
+NO_SCRIPTS = ("semanticscholar.org/", "ncbi.nlm.nih.gov/", "doi.org/10.48550/")
+VPN_STAND_INS = ipaddress.ip_network("198.18.0.0/15")
+TIMEOUT, COPY_SECONDS, PDF_SECONDS = 60, 110, 15
+MAX_BYTES, MAX_NAME, MAX_SHOWN = 60_000_000, 200, 200
 LONG_PDF_CHARS = 20_000
 COMMENT = re.compile("comment|reply|correction|corrigendum|erratum", re.IGNORECASE)
 
 CITATION_PDF = re.compile(
-    r"""<meta[^>]+name=["']citation_pdf_url["'][^>]+content=["']([^"']+)["']"""
-    r"""|<meta[^>]+content=["']([^"']+)["'][^>]+name=["']citation_pdf_url["']""",
+    r"""<meta[^<>]+name=["']?citation_pdf_url\b[^<>]+content=["']([^"']+)["']"""
+    r"""|<meta[^<>]+content=["']([^"']+)["'][^<>]+name=["']?citation_pdf_url\b""",
     re.IGNORECASE,
 )
 MATH = re.compile(r"<math\b.*?</math>", re.DOTALL)
@@ -78,14 +86,43 @@ class PageReader(HTMLParser):
             self.parts.append(data)
 
 
+def may_open(url: str) -> bool:
+    return bool(WEB_ADDRESS.match(url)) and not any(site in url for site in NO_SCRIPTS)
+
+
 class Redirects(urllib.request.HTTPRedirectHandler):
     http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
 
-    def redirect_request(self, request, response, code, *rest):
-        return super().redirect_request(request, response, 307 if code == 308 else code, *rest)
+    def redirect_request(self, request, response, code, message, headers, url):
+        if not may_open(url):
+            raise ValueError("redirected to an address that scripts may not open")
+        return super().redirect_request(request, response, 307 if code == 308 else code, message, headers, url)
 
 
-OPENER = urllib.request.build_opener(Redirects)
+def check_public(ip: str) -> None:
+    address = ipaddress.ip_address(ip)
+    if not (address.is_global or address in VPN_STAND_INS):
+        raise ValueError("the address is on this computer or its network")
+
+
+class PublicConnection:
+    def connect(self) -> None:
+        super().connect()
+        check_public(self.sock.getpeername()[0])
+
+
+class PublicWeb(urllib.request.HTTPHandler, urllib.request.HTTPSHandler):
+    def do_open(self, connection, request, **options):
+        if request.has_proxy() or request._tunnel_host:
+            with contextlib.suppress(OSError):
+                for found in socket.getaddrinfo(urllib.parse.urlsplit(request.full_url).hostname, None):
+                    check_public(found[4][0])
+        else:
+            connection = type("Connection", (PublicConnection, connection), {})
+        return super().do_open(connection, request, **options)
+
+
+OPENER = urllib.request.build_opener(Redirects, PublicWeb)
 
 
 def tag_name(element: ET.Element) -> str:
@@ -120,6 +157,8 @@ def xml_lines(element: ET.Element) -> Iterator[str]:
 
 
 def xml_to_text(body: bytes) -> str:
+    if re.search(rb"<!(?:ENTITY|ATTLIST)", body):
+        raise ValueError("the XML defines entities or attributes of its own")
     root = ET.fromstring(re.sub(rb"\s+", b" ", body))
     return "\n\n".join(" ".join(line.split()) for line in xml_lines(root) if line.strip())
 
@@ -141,7 +180,7 @@ def html_to_text(page: str) -> str:
 
 
 def pdftotext(body: bytes, *options: str) -> str:
-    done = subprocess.run(["pdftotext", *options, "-", "-"], input=body, capture_output=True)
+    done = subprocess.run(["pdftotext", *options, "-", "-"], input=body, capture_output=True, timeout=PDF_SECONDS)
     if done.returncode:
         raise ValueError("pdftotext could not read this PDF")
     return done.stdout.decode(errors="replace")
@@ -159,7 +198,7 @@ def bytes_to_text(body: bytes, name: str, content_type: str = "") -> str:
     if body.startswith(b"%PDF-"):
         return pdf_to_text(body)
     if body.startswith(b"\x1f\x8b"):
-        body = gzip.decompress(body)
+        body = gzip.GzipFile(fileobj=io.BytesIO(body)).read(MAX_BYTES)
     body = body.removeprefix(b"\xef\xbb\xbf")
     start = body[:5000].lstrip()
     if start.startswith((b"<?xml", b"<!DOCTYPE article", b"<article", b"<TEI")) and re.search(b"<article|<TEI", start):
@@ -171,21 +210,22 @@ def bytes_to_text(body: bytes, name: str, content_type: str = "") -> str:
     return page
 
 
+def address(text: str) -> str:
+    return urllib.parse.quote(text, safe=string.punctuation)
+
+
 def pdf_link(body: bytes, page: str) -> str | None:
     match = CITATION_PDF.search(body[:200_000].decode(errors="replace"))
-    return urllib.parse.urljoin(page, html.unescape(match[1] or match[2])) if match else None
+    return address(urllib.parse.urljoin(page, html.unescape(match[1] or match[2]))) if match else None
 
 
 def download(url: str) -> tuple[bytes, str]:
-    host = urllib.parse.urlparse(url).netloc
-    if host in ARXIV_HOSTS:
-        return scholar.get(url, "arxiv"), ""
-    if url.startswith(EUROPEPMC):
-        return scholar.get(url, "europepmc"), ""
-    if host == OPENALEX_CACHE:
-        url = f"{url}?{urllib.parse.urlencode({'api_key': scholar.secret('openalex-api-key')})}"
-    request = urllib.request.Request(url, headers={"User-Agent": scholar.USER_AGENT})
-    with OPENER.open(request, timeout=TIMEOUT) as response:
+    place = urllib.parse.urlsplit(url)
+    if place.hostname in ARXIV_HOSTS:
+        return scholar.get(f"https://export.arxiv.org{place.path}", "arxiv"), ""
+    if url.startswith(f"{PMC}/"):
+        return scholar.get(url, "pmc"), ""
+    with OPENER.open(scholar.request(url), timeout=TIMEOUT) as response:
         return response.read(MAX_BYTES), response.headers.get("Content-Type", "")
 
 
@@ -193,16 +233,15 @@ def openalex_copies(work: str) -> tuple[list[str], str, list[str]]:
     found = scholar.ask_openalex(f"/works/{work}", {"select": f"{scholar.OPENALEX_FIELDS},ids,content_urls"})
     places = [place for place in found.get("locations") or [] if place.get("is_oa")]
     copies = [place[kind] for kind in ("pdf_url", "landing_page_url") for place in places if place.get(kind)]
-    pmcid = re.search(r"(\d+)/?$", (found.get("ids") or {}).get("pmcid") or "")
+    pmcid = re.search(r"pmc(?:/articles/)?(\d+)", f"{found.get('ids')} {copies}", re.IGNORECASE)
     stored = found.get("content_urls") or {}
     cached = [stored[kind] for kind in ("grobid_xml", "pdf") if stored.get(kind)]
     return copies, f"PMC{pmcid[1]}" if pmcid else "", cached
 
 
-def europepmc_id(doi: str) -> str:
-    query = urllib.parse.urlencode({"query": f'DOI:"{doi}"', "format": "json", "resultType": "lite"})
-    hits = json.loads(scholar.get(f"{EUROPEPMC}/search?{query}", "europepmc"))["resultList"]["result"]
-    return next((hit["pmcid"] for hit in hits if hit.get("pmcid") and hit.get("isOpenAccess") == "Y"), "")
+def pmc_copies(pmcid: str) -> list[str]:
+    listing = scholar.get(f"{PMC}/?list-type=2&delimiter=/&prefix={pmcid}.", "pmc").decode()
+    return [f"{PMC}/{name}/{name}.xml" for name in reversed(re.findall(r"<Prefix>(PMC[\d.]+)/</Prefix>", listing))]
 
 
 def s2_copies(key: str) -> list[str]:
@@ -210,10 +249,11 @@ def s2_copies(key: str) -> list[str]:
     return [found["url"]] if found.get("url") else []
 
 
-def unpaywall_copies(doi: str, email: str) -> list[str]:
-    url = f"{UNPAYWALL}/{urllib.parse.quote(doi)}?email={urllib.parse.quote(email)}"
-    places = json.loads(scholar.get(url, "unpaywall")).get("oa_locations") or []
-    return [place[kind] for place in places for kind in ("url_for_pdf", "url_for_landing_page") if place.get(kind)]
+def reason(err: BaseException) -> str:
+    if isinstance(err, urllib.error.HTTPError):
+        return f"HTTP {err.code}"
+    name = type(err).__name__
+    return name if isinstance(err, http.client.HTTPException) else f"{name}: {str(err)[:MAX_SHOWN]}"
 
 
 class Fetch:
@@ -229,7 +269,9 @@ class Fetch:
         except (Exception, SystemExit) as err:
             if isinstance(err, scholar.SourceDown):
                 self.down.append(str(err).partition(":")[0])
-            warn(f"{name} failed: {type(err).__name__}: {scholar.redact(str(err))}")
+            elif isinstance(err, OSError) and "timed out" in str(err):
+                self.down.append("a slow site")
+            warn(f"{name[:MAX_SHOWN]} failed: {reason(err)}")
             return None
 
     def own_id(self, kind: str) -> str | None:
@@ -247,48 +289,43 @@ class Fetch:
         work = f"doi:{doi}" if doi else work
         found = self.attempt("openalex", openalex_copies, work) if work else None
         copies, pmcid, cached = found or ([], "", [])
-        if doi and not pmcid:
-            pmcid = self.attempt("europepmc", europepmc_id, doi)
         if pmcid:
-            yield f"{EUROPEPMC}/{pmcid}/fullTextXML"
+            yield from self.attempt("pmc", pmc_copies, pmcid) or []
         yield from copies
         ids = {"doi": doi, "arxiv": arxiv, "s2": s2}
         key = next((f"{kind}:{value}" for kind, value in ids.items() if value), None)
         if key:
             yield from self.attempt("s2", s2_copies, key) or []
-        email = scholar.contact_email()
-        if doi and email:
-            yield from self.attempt("unpaywall", unpaywall_copies, doi, email) or []
         if scholar.secret("openalex-api-key"):
             yield from cached
 
-    def read(self, url: str) -> tuple[str, str] | None:
-        if url in self.seen or not url.startswith(("http://", "https://")) or "semanticscholar.org/" in url:
+    def read(self, url: str, follow: bool = True) -> tuple[str, str] | None:
+        if url in self.seen or not may_open(url):
             return None
         self.seen.add(url)
         body, content_type = download(url)
         is_pdf = body.startswith(b"%PDF-")
-        pdf = None if is_pdf else pdf_link(body, url)
-        found = self.attempt(pdf, self.read, pdf) if pdf else None
+        pdf = pdf_link(body, url) if follow and not is_pdf else None
+        found = self.attempt(pdf, self.read, pdf, False) if pdf else None
         if found:
             return found
         text, title = bytes_to_text(body, url, content_type), self.paper.get("title") or ""
         whole_pdf = is_pdf and (len(text) >= LONG_PDF_CHARS or COMMENT.search(title))
         problems = text_problems(text, title, need_body=not self.web and not whole_pdf)
         if problems:
-            warn(f"rejected {url}: {'; '.join(problems)}")
+            warn(f"rejected {url[:MAX_SHOWN]}: {'; '.join(problems)}")
             return None
         return text, url
 
 
 def save(args: argparse.Namespace, text: str, access: str, source: str) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
-    name = re.sub(r"[:/]", "_", args.key)
+    text, name = visible(text), re.sub(r"[:/]", "_", args.key).encode()[:MAX_NAME].decode(errors="ignore")
     path = args.out / f"{name}.txt"
     path.write_text(text)
     meta = {"key": args.key, "access": access, "source": source}
     (args.out / f"{name}.meta.json").write_text(json.dumps(meta, indent=1) + "\n")
-    print(f"SAVED {path}: access {access}, {len(text)} characters, from {source}")
+    print(f"SAVED {path}: access {access}, {len(text)} characters, from {source[:MAX_SHOWN]}")
 
 
 def find_paper(args: argparse.Namespace) -> dict:
@@ -304,10 +341,17 @@ def find_paper(args: argparse.Namespace) -> dict:
     return {"key": args.key, "title": args.title}
 
 
+def too_slow(*_) -> None:
+    raise scholar.SourceDown(f"a slow site: stopped after {COPY_SECONDS} seconds")
+
+
 def cmd_fetch(args: argparse.Namespace) -> int:
     fetch = Fetch(find_paper(args))
-    for url in fetch.urls():
+    signal.signal(signal.SIGALRM, too_slow)
+    for url in map(address, fetch.urls()):
+        signal.setitimer(signal.ITIMER_REAL, COPY_SECONDS, 1)
         found = fetch.attempt(url, fetch.read, url)
+        signal.setitimer(signal.ITIMER_REAL, 0)
         if found:
             text, source = found
             save(args, text, "full_text", source)
@@ -320,7 +364,7 @@ def cmd_fetch(args: argparse.Namespace) -> int:
         warn(f"NOTHING SAVED for {args.key}")
     if fetch.down:
         down = ", ".join(dict.fromkeys(fetch.down))
-        warn(f"UNAVAILABLE {args.key}: no full text, and {down} down; fetch it again later")
+        warn(f"UNAVAILABLE {args.key}: no full text, and no answer from {down}; fetch it again later")
         return 5
     return 0 if usable else 2
 

@@ -110,7 +110,7 @@ class IngestTest(StoreCase):
     def test_the_ledgers_details_replace_the_extractors(self) -> None:
         entry = {
             "title": f"{TITLE} in spring",
-            "authors": "Cem Özdemir",
+            "authors": "Zoë Example",
             "year": 2023,
             "venue": None,
             "url": "https://s2.example",
@@ -120,7 +120,11 @@ class IngestTest(StoreCase):
             self.write("ledger.json", json.dumps({"papers": {KEY: {**entry, "doi": doi}}}))
             self.ingest(source=typed, url="https://typed.example")
             stored = self.query("SELECT title, authors, year, venue, url FROM papers")
-            self.assertEqual(stored, [(f"{TITLE} in spring", "Cem Özdemir", 2023, "Bees", url)])
+            self.assertEqual(stored, [(f"{TITLE} in spring", "Zoë Example", 2023, "Bees", url)])
+
+    def test_the_store_holds_no_path_outside_the_review(self) -> None:
+        self.ingest()
+        self.assertEqual(self.query("SELECT text_path FROM papers"), [("text/arxiv_2401.00001.txt",)])
 
     def test_the_access_level_comes_from_the_saved_text(self) -> None:
         self.ingest(access="abstract")
@@ -389,7 +393,7 @@ class TypingTest(CitecheckCase):
 class FinalReviewTest(CitecheckCase):
     def test_a_gap_is_printed_without_its_search_lines(self) -> None:
         gap = "GAP: No trial covers winter.\nWHY_IT_MATTERS: Winters are long.\nQUERIES: Okafor (2020) | 58% beans\n"
-        self.assert_passes(f"{gap}SEEDS: doi:10.1000/beans(20)1\nCHALLENGED: holds\n\nNo search closed it.")
+        self.assert_passes(f"{gap}CHALLENGED: holds\n\nNo search closed it.")
         printed = "No trial covers winter.\nWinters are long.\n\nNo search closed it.\n"
         self.assertTrue(Path("final.md").read_text().startswith(printed))
 
@@ -442,6 +446,15 @@ class RenderTest(StoreCase):
             "| Unknown n.d., web | [A bare note](https://lab.example/note) | not stated |\n"
         )
         self.assertEqual(self.render("One [[c-0000000003]]. Two [[c-0000000004]]."), final)
+
+    def test_a_title_adds_no_link_picture_or_script(self) -> None:
+        paper = ("doi:10.1/c", "CO<sub>2</sub> <img src=x> ![x](y) <script>", 2024, "Ada [Li](z)", None, None)
+        page = ("url:https://lab.example/x", "[PDF] Bees ![x", 2024, "Lab", None, None)
+        with mock.patch.object(self, "PAPERS", {"c-0000000005": paper, "c-0000000006": page}):
+            final = self.render("One [[c-0000000005]]. Two [[c-0000000006]].")
+        self.assertIn("One ([Li&#93;(z) 2024).", final)
+        self.assertIn("CO<sub>2</sub> &lt;img src=x> ![x&#93;(y) &lt;script>.", final)
+        self.assertIn("[&#91;PDF&#93; Bees !&#91;x](https://lab.example/x)", final)
 
     def test_a_label_names_two_authors_at_most(self) -> None:
         for authors, label in (

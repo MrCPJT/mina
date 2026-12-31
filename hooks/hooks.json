@@ -1,0 +1,22 @@
+{
+  "description": "Check each record against the text of its paper as it is written.",
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Write(**/records/*.json)",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/lit-review/scripts/evidence.py\""
+          },
+          {
+            "type": "command",
+            "if": "Edit(**/records/*.json)",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/skills/lit-review/scripts/evidence.py\""
+          }
+        ]
+      }
+    ]
+  }
+}

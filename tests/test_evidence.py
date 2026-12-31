@@ -1,5 +1,8 @@
+import io
 import json
+import sys
 import unittest
+from unittest import mock
 
 import evidence
 
@@ -128,9 +131,19 @@ class TextTest(unittest.TestCase):
         for title in ("Пчёлы в городе и их мёд", "都市における養蜂の研究"):
             with self.subTest(title=title):
                 self.assertEqual(evidence.text_problems(title + PAPER, title), [])
-                self.assertEqual(evidence.text_problems(PAPER, title), ["title words mostly absent (0%)"])
+                absent = "title words mostly absent (0% at the top, 0% further on)"
+                self.assertEqual(evidence.text_problems(PAPER, title), [absent])
         accents_lost = "Bienen in st¨adtischen G¨arten" + PAPER
         self.assertEqual(evidence.text_problems(accents_lost, "Bienen in städtischen Gärten"), [])
+
+    def test_a_different_paper_is_turned_away(self) -> None:
+        title = "Urban bees in Paris"
+        for text, shares in (
+            (f"{title}\f{PAPER}", "100% at the top, 0% further on"),
+            (f"Urban bees in Lyon{PAPER}", "67% at the top, 67% further on"),
+        ):
+            with self.subTest(shares=shares):
+                self.assertEqual(evidence.text_problems(text, title), [f"title words mostly absent ({shares})"])
 
 
 class RecordTest(FolderCase):
@@ -146,14 +159,23 @@ class RecordTest(FolderCase):
                 self.assertEqual(evidence.record_errors({**RECORD, **changes}), [error])
         self.assertEqual(evidence.record_errors([]), ["record is not an object"])
 
-    def test_the_command_reports_each_failed_claim(self) -> None:
-        text = self.write("text.txt", TEXT)
-        for claims, expected in (
-            ([CLAIM], (0, "1 of 1 claims pass\n", "")),
+    def test_a_record_is_checked_as_it_is_written(self) -> None:
+        self.write("text/beans.txt", TEXT)
+        self.write("brief.md", "")
+        good, bad = json.dumps(RECORD), json.dumps({**RECORD, "claims": [CLAIM, {**CLAIM, "quote": "It fell"}]})
+        for name, content, expected in (
+            ("records/beans.json", good, (0, "", "")),
+            ("records/beans.json", bad, (2, "", "claim 1: quote must be 4 to 40 words\n")),
+            ("records/beans.json", "[]", (2, "", "record is not an object\n")),
+            ("records/beans.json", "{", (2, "", mock.ANY)),
             (
-                [CLAIM, {**CLAIM, "quote": "It fell"}],
-                (1, "claim 1: quote must be 4 to 40 words\n1 of 2 claims pass\n", ""),
+                "records/peas.json",
+                good,
+                (2, "", "there is no text/peas.txt, and a record needs the same name as its paper's text\n"),
             ),
+            ("tmp/beans.json", bad, (0, "", "")),
+            ("another-project/records/beans.json", bad, (0, "", "")),
         ):
-            record = self.write("record.json", json.dumps({**RECORD, "claims": claims}))
-            self.assertEqual(run(evidence, record, "--text", text), expected)
+            event = json.dumps({"tool_input": {"file_path": str(self.write(name, content))}})
+            with self.subTest(name=name, content=content), mock.patch.object(sys, "stdin", io.StringIO(event)):
+                self.assertEqual(run(evidence), expected)

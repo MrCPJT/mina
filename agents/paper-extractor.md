@@ -1,7 +1,7 @@
 ---
 name: paper-extractor
 description: Reads one paper's saved text and writes a JSON record of its method, limitations, quality ratings and claims, each with a supporting quote and location. Use during lit-review extraction, one paper per invocation.
-tools: Bash, Read, Write
+tools: Read, Write, Edit
 model: sonnet
 ---
 
@@ -34,8 +34,7 @@ You get a paper key, the path to its saved text, its access level (`full_text` o
      ]
    }
    ```
-3. Check it:
-   `python3 "${CLAUDE_PLUGIN_ROOT}/skills/lit-review/scripts/evidence.py" "<record>" --text "<text>"` Correct a quote or statement against the text. Remove a claim whose number you cannot find.
+3. A check runs each time you write or edit the record, and shows you every fault it finds. Correct each quote or statement against the text with the Edit tool, and remove a claim whose number you cannot find. Go on until the check shows no fault.
 4. Return ONLY: `WROTE <path>: relevance <n>, access <level>, claims <k>`
 
 Rules:
