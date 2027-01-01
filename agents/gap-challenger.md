@@ -43,7 +43,7 @@ VERDICT: holds | weakened | refuted
 EVIDENCE:
 - [KEY or URL] – [the words of the abstract that bear on the gap, and how they do]
 SEARCHED: [the queries you ran, separated by " | ", then any source that was down]
-NOTE: [if weakened, the gap narrowed to what the evidence leaves missing, in one sentence that starts `No study` and says nothing of what other studies cover]
+NOTE: [if weakened, the gap narrowed to what the evidence leaves missing, in one sentence that starts `This review found no study` and says nothing of what other studies cover]
 ```
 
 Return ONLY: `GAP <n>: <verdict>; <k> evidence papers, <m> new candidates; down: <sources or none>; WROTE <verdict path>`

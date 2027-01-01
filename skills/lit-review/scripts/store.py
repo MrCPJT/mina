@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import scholar
 from evidence import (
+    MIN_QUOTE_WORDS,
     MULTIPLIER,
     claim_id,
     claim_problem,
@@ -65,10 +66,15 @@ PASSAGE_CHARS, OPENING_CHARS = 4000, 2500
 
 MARKER = re.compile(r"\[\[(c-[0-9a-f]{10})\]\]")
 MALFORMED_MARKER = re.compile(r"\[\[[^\]\n]*\]*|\bc-[0-9a-f]{6}\w*", re.IGNORECASE)
-NAMES = r"\b[^\W\d_a-z][\w'’-]+(?:,? et al\.?(?:['’]s)?| (?:and|&) [\w'’-]+)?"
-TYPED_CITATION = re.compile(rf"\((?:[^()]*\W)?{NAMES},? \d{{4}}[a-z]?\)|{NAMES} \(\d{{4}}[a-z]?\)")
+TYPED_CITATION = re.compile(
+    r"(?:\S+ ){0,3}[(\[{][^()\[\]{}]*(?:\b(?-i:[^\W\d_a-z])[\w'’.-]*,? (?:19\d|20[0-3])\d\b|"
+    r"(?<![\d.=£$€])(?<!= )(?:19\d|20[0-3])\d[a-z]?(?=\s?[,;:()\[\]{}]))(?:[^()\[\]{}]*[)\]}])?|\S+ et\.? al\b",
+    re.IGNORECASE,
+)
 MARKUP = re.compile(r"<(?=[a-z/!?])(?!/?(?:i|b|em|sub|sup)>)|\](?=[(\[:])", re.IGNORECASE)
-TYPED_LINK = re.compile(r"\]\(|\b(?:https?://|www\.|doi\.org/|arxiv:\d|10\.\d{4,}/)", re.IGNORECASE)
+TYPED_LINK = re.compile(
+    r"\S*(?:\]\(|\b(?:https?://|www\.|[\w-]+\.[a-z]{2,}/|arxiv:\d|10\.\d{4,}/))\S*", re.IGNORECASE
+)
 GROUP_AUTHOR = re.compile(
     r"\b(?:jr|of|for|and|organi[sz]ation|collaborat\w+|consortium|group|team|network|investigators)\b", re.IGNORECASE
 )
@@ -77,20 +83,25 @@ INFERENCE = re.compile(r"^[*_]{0,2}\[inference\][*_]{0,2}")
 SEARCH_LINE = re.compile(r"(?m)^[ \t]*(?:QUERIES|CHALLENGED):.*\n?")
 GAP_LABEL = re.compile(r"(?m)^[ \t]*(?:GAP|WHY_IT_MATTERS): *")
 RELIABILITY = re.compile(r"##?\s*reliability", re.IGNORECASE)
-HEADING_NUMBER = re.compile(r"^#+\s*(?:\d+\.[\d.]*\s+)?")
+HEADING_NUMBER = re.compile(r"^#+\s*(?:\d+\.[\d.]*\s+(?![a-z]+\b))?")
+QUOTATION = re.compile(r'["“]([^"“”]+)["”]')
 LIST_MARK = re.compile(r"^(?:[-*>]|\d+[.)])\s+")
 TABLE_RULE = re.compile(r"\|[\s:|-]+")
 WRAPPED_LINE = re.compile(r"(?m)^(?![ \t]*[#|])(.+)\n(?![ \t]*(?:$|[#|]|[-*+] |\d+[.)] |[A-Z_]+:))")
-SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\.[A-Za-z]\.)(?<!\b(?:vs|al|cf|Dr|St)\.)\s+(?=[*_]{0,2}[A-Z\[])")
+SENTENCE_END = re.compile(
+    r"(?<=\]\][.!?])[*_]{0,2}\s+(?!\s|[a-z]+\b)|"
+    r"(?<=[.!?])(?<!\.[A-Za-z]\.)(?<!\b(?:vs|al|cf|Dr|St|Mt)\.)\s+(?=[*_]{0,2}[A-Z\[])"
+)
 
 DIGIT_WORD = re.compile(r"(?:[^\W\d]+(?:[- ](?=\d{1,3}\b))?)?\d(?:[.,]?\w)*%?")
 SCALE_WORD = re.compile(
-    rf"\b(?:dozens?|hundreds?|thousands?|millions?|billions?|{MULTIPLIER}(?:-?fold| times)|half|halved|twice|thrice|"
-    r"doubled?|tripled?|percent|per cent|thirds?|quarters?)\b",
+    rf"\b(?:dozens?|hundreds?|thousands?|millions?|billions?|{MULTIPLIER}(?:-?fold| times)|halved|halving|twice|thrice|"
+    r"(?:half|(?:doubl|trebl|tripl|quadrupl)(?:ed?|ing))(?!-(?:blind|mask|dummy|negative|life|lives))|"
+    r"percent|per cent|thirds?|quarters?)\b",
     re.IGNORECASE,
 )
 YEAR_OR_ROUND = re.compile(
-    r"\((?:19|20)\d{2}\)|\b(?:in|since) (?:19|20)\d{2}\b(?=\s*(?:[.,;:)]|$))|\bround \d+\b", re.IGNORECASE
+    r"\b(?:in|since) (?:19|20)\d{2}\b(?=\s*(?:[.,;:)]|$))|\bround \d\b(?![.,]?\d|%)", re.IGNORECASE
 )
 
 
@@ -282,6 +293,8 @@ def claim_problems(db: sqlite3.Connection, review: str) -> Iterator[str]:
             continue
         if claim["gate"] != "passed":
             yield f"{name}: did not pass the checks"
+        if not find_quote(claim["quote"], source_text(claim)):
+            yield f"{name}: quote is not in the saved text"
         if claim["verdict"] not in CITABLE:
             yield f"{name}: verifier verdict is {claim['verdict'] or 'missing'}"
         if claim["retracted"] == "true":
@@ -298,15 +311,15 @@ def typing_problems(review: str) -> Iterator[str]:
         yield "code fence in the review; its contents cannot be checked"
     for citation in TYPED_CITATION.findall(re.sub(r"[*_\s]+", " ", body)):
         yield f"hand-typed citation: {citation}"
-    if TYPED_LINK.search(body):
-        yield "hand-typed link, DOI or arXiv reference"
+    for link in TYPED_LINK.findall(body):
+        yield f"hand-typed link, DOI or arXiv reference: {link}"
 
 
 def countable(sentence: str) -> str:
     brief = Path("brief.md")
     subject = brief.read_text().partition("## Inclusion criteria")[0] if brief.exists() else ""
     known = set(DIGIT_WORD.findall(normalise(subject)))
-    body = normalise(YEAR_OR_ROUND.sub("", MARKER.sub("", sentence)))
+    body = normalise(YEAR_OR_ROUND.sub("", MARKER.sub("", sentence)).replace("_", " "))
     return DIGIT_WORD.sub(lambda word: "" if word[0] in known else word[0], body)
 
 
@@ -318,6 +331,17 @@ def numbers_beyond_claims(db: sqlite3.Connection, sentence: str) -> str:
             numbers |= numbers_in(claim["quote"])
     body = countable(sentence)
     return ", ".join(sorted({*map(str, numbers_in(body) - numbers), *(number_words_in(body) - words)}))
+
+
+def quotations_beyond_sources(db: sqlite3.Connection, sentence: str) -> str:
+    texts = [source_text(claim) for claim in filter(None, (find_claim(db, name) for name in MARKER.findall(sentence)))]
+    quoted = [words.strip(" .,;:") for words in QUOTATION.findall(MARKER.sub("", sentence))]
+    long = (words for words in quoted if len(words.split()) >= MIN_QUOTE_WORDS)
+    return ", ".join(words for words in long if not any(find_quote(words, text) for text in texts))
+
+
+def measured_in(text: str) -> set:
+    return numbers_in(countable(re.sub(r"95(?:%| per ?cent)(?= (?:confidence|interval|CI\b))", "", text)))
 
 
 def sentence_problems(db: sqlite3.Connection, review: str, verdicts: dict, measured: set) -> Iterator[str]:
@@ -333,14 +357,18 @@ def sentence_problems(db: sqlite3.Connection, review: str, verdicts: dict, measu
             continue
         if beyond := numbers_beyond_claims(db, sentence):
             yield f"{kind} states a number its claims lack ({beyond}): {start}"
+        if beyond := quotations_beyond_sources(db, sentence):
+            yield f"{kind} holds a quotation its sources lack ({beyond}): {start}"
+        if len(re.findall('["“”]', sentence)) % 2:
+            yield f"{kind} holds half a quotation, so keep each quotation in one sentence: {start}"
         verdict = verdicts.get(sentence_id(sentence), "missing")
         if kind == "sentence" and verdict != "supported":
             yield f"sentence verdict {verdict}: {start}"
     for sentence in reliability:
         if MARKER.search(sentence):
             yield f"claim cited in the Reliability section, which holds measured results only: {sentence[:90]}"
-        if numbers_in(countable(sentence)) - measured:
-            yield f"reliability number not in the measured results: {sentence[:90]}"
+        if beyond := ", ".join(sorted(map(str, measured_in(sentence) - measured))):
+            yield f"reliability number not in the measured results ({beyond}): {sentence[:90]}"
 
 
 def paper_label(paper: Mapping) -> str:
@@ -397,7 +425,7 @@ def render(db: sqlite3.Connection, review: str) -> str:
 def cmd_citecheck(db: sqlite3.Connection, args: argparse.Namespace) -> int:
     review = args.review.read_text()
     verdicts = {row["id"]: row["verdict"] for row in read_verdicts(args.sentences)}
-    measured = numbers_in(args.reliability.read_text()) if args.reliability else set()
+    measured = measured_in(args.reliability.read_text()) if args.reliability else set()
     sentences = sentence_problems(db, review, verdicts, measured)
     problems = [*claim_problems(db, review), *typing_problems(review), *sentences]
     if problems:
@@ -423,8 +451,10 @@ def openalex_retracted(key: str) -> bool:
 
 
 def cmd_retraction(db: sqlite3.Connection, args: argparse.Namespace) -> int:
+    if args.set and not args.source:
+        raise SystemExit("--set needs --source, the place where you looked")
     if args.set:
-        retracted, source = args.set == "true", args.source or "manual"
+        retracted, source = args.set == "true", args.source
     else:
         try:
             retracted, source = openalex_retracted(args.key), "openalex"

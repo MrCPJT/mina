@@ -99,6 +99,24 @@ class NumberTest(unittest.TestCase):
                 self.assertEqual(problem(statement), expected)
         self.assertEqual(problem("There were 1200 beds.", "19 kg per bed in 1,200 beds"), "")
 
+    def test_a_number_word_is_compared_whole(self) -> None:
+        for statement, quote, missing in (
+            ("Twenty-one beds failed.", "twenty-seven of the beds failed", "twenty-one"),
+            ("One in five beds failed.", "two in five beds failed", "one in five"),
+            ("Losses trebled.", "losses doubled by the spring", "trebled"),
+            ("A double-dose helped.", "a half-dose of water helped", "double"),
+        ):
+            with self.subTest(statement=statement):
+                self.assertEqual(problem(statement, quote, text=quote), f"number word not in quote: {missing}")
+        for statement, quote in (
+            ("It was a sixty-minute walk in a double-blind trial.", "a walk of sixty minutes"),
+            ("It took half an hour.", "a half-hour for each bed"),
+            ("Doubling the beds helped.", "the number of beds doubled"),
+            ("The north gave 14 kg.", "North | | 14"),
+        ):
+            with self.subTest(statement=statement):
+                self.assertEqual(problem(statement, quote, text=quote), "")
+
     def test_powers_match_however_they_are_printed(self) -> None:
         for power, printed in (("10⁶", "10^6"), ("10^6", "10⁶")):
             quote, text = f"a dose of {power} cells", f"a dose of {printed} cells"

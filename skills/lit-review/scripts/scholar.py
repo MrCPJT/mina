@@ -465,10 +465,14 @@ def links(path: str, limit: int, since: int | None, skip: str | None) -> list[di
         count[work["id"]] = len(seeds.keys() & work["referenced_works"])
     for work in seeds.values():
         count.update(work["referenced_works"])
-    warn(f"followed the {len(seeds)} of {len(kept)} papers found on OpenAlex to {len(count)} linked ones")
+    warn(
+        f"followed the {len(seeds)} of {len(kept)} papers found on OpenAlex to {len(count)} linked ones "
+        f"(references only for the {len(seeds) - len(few_citations)} with over {MAX_CITATIONS} citations)"
+    )
     names = [short(name) for name, _ in count.most_common()]
     linked = map(from_openalex, works("openalex_id", names, OPENALEX_FIELDS, *years))
-    return list(itertools.islice((row for row in linked if not index.find(row)), limit))
+    new = (row for row in linked if not index.find(row) and skipped.isdisjoint(probes(row)))
+    return list(itertools.islice(new, limit))
 
 
 def closest(title: str, rows: list[dict]) -> dict:
@@ -515,7 +519,7 @@ def parser() -> argparse.ArgumentParser:
     follow = command("links", lambda a: links(a.target, a.limit, a.since, a.skip), most_linked, "LEDGER")
     follow.add_argument("--limit", type=int, default=300)
     follow.add_argument("--since", type=int, metavar="YEAR")
-    follow.add_argument("--skip", metavar="KEY", help="leave out the citations of this paper")
+    follow.add_argument("--skip", metavar="KEY", help="leave out this paper and its citations")
     command("verify", lambda a: [verify(a.target)], "print the closest match to a title", "TITLE")
     return top
 

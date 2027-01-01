@@ -60,8 +60,9 @@ CARDINAL = (
 )
 MULTIPLIER = rf"(?:{CARDINAL}|many|several)"
 NUMBER_WORDS = re.compile(
-    rf"\b(?:{CARDINAL}|{MULTIPLIER}-?fold|dozens|hundreds|thousands|millions|billions|half|halved|"
-    r"thirds?|quarters?|twice|thrice|doubled?|tripled?)\b"
+    rf"\b(?:(?:{CARDINAL})-(?:one|{CARDINAL})|one in (?:{CARDINAL})|{CARDINAL}|{MULTIPLIER}-?fold|dozens|hundreds|"
+    r"thousands|millions|billions|halved|thirds?|quarters?|twice|thrice|"
+    r"(?:half|(?:doubl|trebl|tripl|quadrupl)ed?)(?!-(?:blind|mask|dummy|negative|life|lives)))\b"
 )
 
 

@@ -363,6 +363,10 @@ class CitationTest(ScholarCase):
     def filters(self) -> list[str]:
         return [self.query(n).get("filter") for n in range(len(self.requests))]
 
+    def followed(self, papers: int, linked: int, cited_often: int = 0) -> str:
+        found = f"followed the {papers} of {papers} papers found on OpenAlex to {linked} linked ones"
+        return f"{found} (references only for the {cited_often} with over 300 citations)\n"
+
     def test_new_papers_come_in_order_of_their_links_to_the_included_ones(self) -> None:
         papers = {
             "doi:10.1/a": {"decision": "include", "doi": "10.1/a", "openalex": "W1"},
@@ -380,7 +384,7 @@ class CitationTest(ScholarCase):
         ]
         rows, err = self.rows("links", path, "--since", 2015, "--skip", "doi:10.1/s", "--limit", 3)
         self.assertEqual([row["openalex"] for row in rows], ["W8", "W5", "W6"])
-        self.assertEqual(err, "followed the 2 of 2 papers found on OpenAlex to 5 linked ones\n")
+        self.assertEqual(err, self.followed(2, 5, cited_often=1))
         years = "publication_year:>2014"
         self.assertEqual(
             self.filters(),
@@ -401,12 +405,24 @@ class CitationTest(ScholarCase):
                 papers = {f"s2:{n}": {"decision": "include", **version} for n, version in enumerate(versions)}
                 path = self.write("ledger.json", json.dumps({"papers": papers}))
                 rows, err = self.rows("links", path, "--skip", "OpenAlex:W9")
-                self.assertEqual((rows, err), ([], "followed the 0 of 0 papers found on OpenAlex to 0 linked ones\n"))
+                self.assertEqual((rows, err), ([], self.followed(0, 0)))
+
+    def test_the_skipped_paper_is_not_offered_as_a_new_one(self) -> None:
+        path = self.write("ledger.json", '{"papers": {"openalex:W1": {"decision": "include", "openalex": "W1"}}}')
+        survey = {"doi": "https://doi.org/10.1/s", "display_name": "A Survey of Beans"}
+        self.replies = [
+            reply(**work(9, **survey)),
+            page(work(1, cited_by_count=3)),
+            page(work(9, cites=(1,)), work(3, cites=(1,)), work(4, cites=(1,))),
+            page(work(9, **survey), work(3), work(4, display_name="A survey of beans.")),
+        ]
+        rows, err = self.rows("links", path, "--skip", "doi:10.1/s")
+        self.assertEqual(([row["openalex"] for row in rows], err), (["W3"], self.followed(1, 3)))
 
     def test_a_ledger_with_nothing_included_has_no_links(self) -> None:
         path = self.write("ledger.json", '{"papers": {"doi:10.1/a": {"decision": "exclude", "doi": "10.1/a"}}}')
         rows, err = self.rows("links", path)
-        self.assertEqual((rows, err), ([], "followed the 0 of 0 papers found on OpenAlex to 0 linked ones\n"))
+        self.assertEqual((rows, err), ([], self.followed(0, 0)))
 
     def test_references_are_read_to_the_last_page(self) -> None:
         self.replies = [reply(**work(4)), page(work(5), count=400), page(work(6), count=400)]

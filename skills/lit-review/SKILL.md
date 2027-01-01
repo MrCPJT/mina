@@ -43,7 +43,7 @@ K="${CLAUDE_PLUGIN_ROOT}/skills/lit-review/scripts/store.py"
 
 Shell variables do not last from one Bash call to the next, so set the ones a command uses in the same call. Run every command from the review folder, and give subagents absolute paths. Put keys, titles, queries and paths in double quotes, because a DOI can hold brackets. The shell still acts on `$`, `"`, `\` and backticks there, so leave those characters out of a title or query, and run no command with a key that holds one. `-h` lists a script's commands, and the exit codes of `scholar.py` and `fulltext.py`.
 
-A line that starts with `UNAVAILABLE` means a source is down, so the result is unknown and not empty. `FAILED` with HTTP 401 or 403 means a bad API key. Ask the user to correct it in the Keychain, or in the environment and then restart Claude Code. Never ask for a key in this session, and never write one in a command.
+A line that starts with `UNAVAILABLE` means a source is down, so the result is unknown and not empty. `FAILED` with HTTP 401 or 403 from Semantic Scholar or OpenAlex means a bad API key. Ask the user to correct it in the Keychain, or in the environment and then restart Claude Code. Never ask for a key in this session, and never write one in a command.
 
 Each agent's file sets its model. Pass `model: sonnet` to mina:paper-screener for the held-out survey, the second look at papers scored 4–5 and the blind recheck.
 
@@ -58,7 +58,7 @@ If the folder already holds `brief.md`, keep it. Read `log.md` and carry on from
    - Search OpenAlex and arXiv for `survey` with two to four topic words. Choose the most recent survey that matches the question. Write its key, title and the reason to `recall/survey.md`, and tell the user.
    - Run `python3 "$S" refs "<key>" > recall/refs.jsonl`. With fewer than 30 references, or more than 500, choose another survey.
    - Screen the references with mina:paper-screener, at most 15 to a file, writing `recall/screen-<k>.jsonl`. Join the `include` decisions back to the references on `key` with a short script that writes `recall/gold.jsonl` and prints only a count.
-   - Never follow the survey's own citations. If it is a known paper in the brief, move it to a note under the table.
+   - Never read the survey's text or follow its citations, even when a search finds it. If it is a known paper in the brief, move it to a note under the table.
    - If no survey fits, say so in `recall/survey.md`.
 
 ## Each round N
@@ -85,17 +85,17 @@ If the folder already holds `brief.md`, keep it. Read `log.md` and carry on from
 
 ### 3. Follow citations
 
-Studies of one topic cite each other, so this step finds the papers that no query reached. Each pass takes every included and unclear paper, and brings back the 300 new papers with the most citations to and from them.
+Studies of one topic cite each other, so this step finds the papers that no query reached. Each pass takes every included and unclear paper, and brings back the 300 new papers with the most citations to and from them. It follows only the references of a paper with over 300 citations.
 
 - Run `python3 "$S" links ledger.json --since YEAR --skip "<survey key>" > batches/r<N>-links-<k>.jsonl`, with the brief's first year. Leave out an option that has no value.
 - Ingest the file with `--round <N> --origin links:r<N>`. Screen the new papers as in step 2, with the second look at scores 4–5, naming the files `r<N>-links-<k>-...`.
-- Log how many papers the pass followed, and how many it added and included.
+- Log the line that the pass prints, and how many papers it added and included.
 - Stop after `citation_passes` passes, or once a pass adds fewer than `min_new_includes` included papers. If the brief sets 0, skip this step.
 - On `UNAVAILABLE`, go on to step 4 and run the pass again after it.
 
 ### 4. Extract
 
-- Take up to `extract_per_round` papers, counting any already `extracted`, from `python3 "$L" list ledger.json --status screened --decision include`, in the order it prints them, then `unclear` ones if there is room. A whole review has cost up to about 2 USD for each paper read, at API prices, so tell the user the estimate first.
+- Take up to `extract_per_round` papers, counting any already `extracted`, from `python3 "$L" list ledger.json --status screened --decision include`, in the order it prints them, then `unclear` ones if there is room. Leave out the held-out survey. A whole review has cost up to about 2 USD for each paper read, at API prices, so tell the user the estimate first.
 - Save each text with `python3 "$F" fetch "<key>" --ledger ledger.json --out text`.
   - Exit 2 means nothing was saved. Log the paper and leave it out.
   - Exit 5 means a source or a site was down. Fetch the paper again after 15 minutes, or as long as the message asks. If that fails too, use the abstract it saved, or leave the paper out if it saved none.
@@ -108,7 +108,7 @@ Studies of one topic cite each other, so this step finds the papers that no quer
 ### 5. Triage
 
 - Run `python3 "$K" report > checks-r<N>.txt`.
-- Run mina:paper-triage with the path of each of the round's records, that report and the last triage file, writing `triage-r<N>.md`, or `triage-r<N>-2.md` for papers added later in the round.
+- Run mina:paper-triage with `brief.md`, the path of each of the round's records, that report and the last triage file, writing `triage-r<N>.md`, or `triage-r<N>-2.md` for papers added later in the round.
 - Set `status=kept` or `status=dropped` on each paper in the ledger.
 - If a flag rests on a result that no claim holds, add the claim to the record with its quote and ingest the record again.
 - Look for comments on the kept papers, and corrections to them, with `python3 "$L" list ledger.json --json | grep -iE '"title": "[^"]*(comment|reply|correction|corrigendum|erratum)'`. Take one that answers a kept paper through steps 4 and 5, whatever its score.

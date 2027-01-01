@@ -209,6 +209,7 @@ class PacketTest(StoreCase):
             "In the second\nsummer beds gave 19 kg",
             "Beans heal, says the U.S. Food Agency",
             "Beans did well vs. Control beds",
+            "Beans did well near Mt. Etna",
         ):
             with self.subTest(sentence=sentence):
                 self.write(
@@ -217,6 +218,8 @@ class PacketTest(StoreCase):
                 )
                 statements = [row["statement"] for row in self.packet("packet-sentences")]
                 self.assertEqual(statements, [f"{sentence} {CITED}.".replace("\n", " ")])
+        self.write("review.md", f"Beans heal in the U.S. {CITED} and in Canada {CITED}.")
+        self.assertEqual(len(self.packet("packet-sentences")), 1)
 
     def test_the_passage_surrounds_the_whole_quote(self) -> None:
         self.ingest(text=f"In the pilot, {QUOTE}ding. {TEXT}")
@@ -230,7 +233,7 @@ class CitecheckCase(StoreCase):
         super().setUp()
         self.ingest()
         self.store("verdicts", self.judge([ID], "supported"))
-        self.store("retraction", KEY, "--set", "false")
+        self.store("retraction", KEY, "--set", "false", "--source", "publisher page")
 
     def check(self, review: str, *flags: object, verdict: str = "supported") -> tuple[int, str]:
         self.write("review.md", review)
@@ -276,6 +279,15 @@ class ClaimCheckTest(CitecheckCase):
         self.store("retraction", KEY, "--set", "true", "--source", "publisher page")
         self.assert_fails(self.REVIEW, f"{ID}: paper {KEY} is retracted")
 
+    def test_a_retraction_recorded_by_hand_names_its_source(self) -> None:
+        refusal = "--set needs --source, the place where you looked"
+        self.assertEqual(self.store("retraction", KEY, "--set", "false")[0], refusal)
+
+    def test_a_quote_must_still_be_in_the_saved_text(self) -> None:
+        saved = self.folder / "text/arxiv_2401.00001.txt"
+        saved.write_text(saved.read_text().replace(QUOTE, "Yield did not change"))
+        self.assert_fails(self.REVIEW, f"{ID}: quote is not in the saved text")
+
     def test_a_claim_withdrawn_by_a_new_extraction_cannot_be_cited(self) -> None:
         self.ingest(claim("Yield rose."))
         self.assert_fails(self.REVIEW, f"{ID}: did not pass the checks")
@@ -290,6 +302,24 @@ class SentenceCheckTest(CitecheckCase):
         self.write("review.md", f"Yield always rises to 19 kg {CITED}.")
         err = self.store("citecheck", "review.md", "--sentences", "verdicts.jsonl", "--out", "final.md")[2]
         self.assertIn("sentence verdict missing: Yield always rises", err)
+
+    def test_a_sentence_ends_after_its_claims_whatever_comes_next(self) -> None:
+        for start in ("iNaturalist records fell", "Örebro gave less", "19 kg was the most"):
+            second = f"{start} {CITED}."
+            for first in (f"Beans like company {CITED}.", f"**Beans like company {CITED}.**"):
+                verdict = f"sentence verdict unsupported: {second}"
+                self.assert_fails(f"[inference] {first} {second}", verdict, verdict="unsupported")
+
+    def test_a_quotation_must_be_in_a_source_cited_beside_it(self) -> None:
+        self.assert_passes(f'They write that "{QUOTE}," and call it “a good year” {CITED}.')
+        self.assert_passes(f'They write that "{QUOTE} {CITED}."')
+        lacks = "sentence holds a quotation its sources lack (shade is the enemy of beans)"
+        split = "sentence holds half a quotation, so keep each quotation in one sentence"
+        for opening, closing in ('""', "“”"):
+            sentence = f"They write that {opening}shade is the enemy of beans{closing} {CITED}."
+            self.assert_fails(sentence, f"{lacks}: {sentence}")
+            half = f"{QUOTE}{closing} {CITED}."
+            self.assert_fails(f"They write: {opening}Beans heal. {half}", f"{split}: {half}")
 
     def test_a_cited_sentence_states_only_numbers_that_its_quotes_hold(self) -> None:
         for start, number in (
@@ -323,15 +353,23 @@ class SentenceCheckTest(CitecheckCase):
             "Yield doubled.",
             "Yield rose tenfold.",
             "It rose three times.",
+            "Yield trebled.",
+            "Losses are halving.",
+            "Yield rose by _58_ kg.",
+            "Losses hovered round 58%.",
             "| Covered | 58 |",
         ):
             self.assert_fails(sentence, f"number without a claim: {sentence}")
+        self.assert_fails("## 2.5 times more beans", "number without a claim: 2.5 times more beans")
         self.assert_fails("## 2. Yield rose by 58%", "number without a claim: Yield rose by 58%")
+        dated = "Beans grew (2019)."
+        self.assert_fails(dated, "hand-typed citation: Beans grew (2019)", f"number without a claim: {dated}")
         self.assert_fails(
             "[inference] Beans like company.", "inference names no claims: [inference] Beans like company."
         )
         self.assert_passes(
-            "## Waiting times\n\nAlphaFold is a model. This is round 2. "
+            "### 3.1 Waiting times\n\n### 3.2 eDNA in ponds\n\nAlphaFold is a model. This is round 2. "
+            "A double-blind trial hides the half-life. "
             f"It rose to 19 kg. {CITED} No trial since 2019. The mark [inference] is ours."
         )
         self.assertEqual(len(self.packet("packet-sentences")), 1)
@@ -348,11 +386,14 @@ class SentenceCheckTest(CitecheckCase):
             self.assert_fails(sentence, f"number without a claim: {sentence}")
 
     def test_the_reliability_section_holds_measured_numbers_and_no_claims(self) -> None:
-        measured = "--reliability", self.write("reliability.txt", "gold 5: found 4 (80%)\n")
-        self.assert_fails(
-            "## Reliability\n\nRecall was 80%.", "reliability number not in the measured results: Recall was 80%."
-        )
-        self.assert_passes("## Reliability\n\n### Recall\n\nRound 1 recall was 80%.", *measured)
+        found = "gold 5: found 4 (80%); 95% interval for found: 38% to 96%\n"
+        measured = "--reliability", self.write("reliability.txt", found)
+        lacks = "reliability number not in the measured results"
+        self.assert_fails("## Reliability\n\nRecall was 80%.", f"{lacks} (80): Recall was 80%.")
+        for interval in ("95% interval 38–96%", "95% CI 38% to 96%", "95 per cent confidence interval 38–96%"):
+            self.assert_passes(f"## Reliability\n\n### Recall\n\nRound 1 recall was 80% ({interval}).", *measured)
+        err = self.check("## Reliability\n\nRecall was 95%.", *measured)[1]
+        self.assertIn(f"{lacks} (95): Recall was 95%.", err)
         cites = "claim cited in the Reliability section, which holds measured results only: Beans heal"
         self.assert_fails(f"## Reliability\n\nBeans heal {CITED}.", f"{cites} {CITED}.")
 
@@ -364,16 +405,27 @@ class TypingTest(CitecheckCase):
             self.assertIn(problem, self.check(f"Beans heal {marker}.")[1])
 
     def test_a_citation_is_never_typed_by_hand(self) -> None:
-        self.write("brief.md", "Beans in 2024 and 2020\n")
+        self.write("brief.md", "Beans in 2024, 2020, 0.2024, 2000, 2048\n")
         for typed in (
-            "(Okafor 2024)",
+            "Beans grow (Okafor 2024)",
+            "Beans grow (Okafor, C., & Lee, D., 2024)",
+            "Beans grow (Okafor 2020; Lee 2024)",
+            "Beans grow (Okafor 2024, table two)",
+            "Beans grow (see Özdemir 2024 for a review)",
+            "Beans grow [Okafor 2024]",
+            "Beans grow [@okafor2024]",
             "Okafor and colleagues (2024)",
-            "Özdemir (2020)",
-            "(see Okafor, Lee & Ng, 2024)",
-            "Lee, et al. (2024)",
+            "The Okafor study (2024)",
+            "- Okafor, C. (2024)",
+            "Beans grow \\cite {okafor2024}",
+            "Özdemir et al",
+            "ÖZDEMIR ET. AL",
         ):
-            self.assert_fails(f"Beans grow well {typed}.", f"hand-typed citation: {typed}")
+            self.assert_fails(f"{typed}. Nature.", f"hand-typed citation: {typed}")
         self.assert_fails("Beans grow, say **Okafor et al.**\n(2024).", "hand-typed citation: Okafor et al. (2024)")
+        self.assert_passes("Beans grow (in Europe) since 2020. The mark [inference] came in 2024.")
+        self.assert_passes("Beans grow (p = 0.2024), in most beds (n = 2020, all sown) and on rain (about 2024 mm).")
+        self.assert_passes("Beans cost little (£2000) and fill long prompts (2048, all told).")
 
     def test_a_link_is_never_typed_by_hand(self) -> None:
         self.write("brief.md", "10.1000 2401.00001\n")
@@ -382,9 +434,11 @@ class TypingTest(CitecheckCase):
             "10.1000/beans",
             "arXiv:2401.00001",
             "www.beans.example",
+            "github.com/okafor/beans",
             "[this](beans.html)",
         ):
-            self.assert_fails(f"Beans grow well, {typed} says.", "hand-typed link, DOI or arXiv reference")
+            problem = f"hand-typed link, DOI or arXiv reference: {typed}"
+            self.assert_fails(f"Beans grow well, {typed} says.", problem)
 
     def test_a_code_fence_hides_nothing(self) -> None:
         self.assert_fails("```\nYield rose by 58%.\n```", "code fence in the review; its contents cannot be checked")

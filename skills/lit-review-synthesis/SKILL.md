@@ -11,14 +11,15 @@ Write for the brief's question. State the pattern across sources, and never summ
 
 Code turns claim IDs into citations and builds the reference list.
 
-- Cite only by claim ID, written `[[c-xxxxxxxxxx]]` after the sentence it supports, with one ID to a pair of brackets. Never type an author and year, a link, a DOI, an arXiv ID or a reference.
-- Every sentence or table row that states a finding carries the IDs that support it.
-- Every number needs a claim ID whose quote holds it, written ones such as `two` and `third` included. A year is free as `(2019)`, or after `in` or `since` at the end of a phrase. A number from the brief's question, context or scope is free when the same word stands before it.
+- Cite only by claim ID, written `[[c-xxxxxxxxxx]]` after the sentence it supports, with one ID to a pair of brackets. Never type an author and year, `et al.`, a year in brackets, a link, a DOI, an arXiv ID or a reference.
+- Every sentence, list item or table row that states a finding carries the IDs that support it. It must make sense on its own, because its verifier sees nothing else.
+- Every number needs a claim ID whose quote holds it, written ones such as `two` and `third` included. A year is free after `in` or `since` at the end of a phrase. A number from the brief's question, context or scope is free when the same word stands before it.
 - A sentence that rests on abstracts alone states no number in digits.
 - Begin a sentence that goes beyond its claims with `[inference]`, as any generalisation across papers does. It still names the claims it rests on, and any number in it must come from them. First look in the claims file for results that point the other way, those of earlier reviews included, and word it to hold for them too.
+- Name an unread paper by its title, in a sentence that cites nothing, and leave out any number or `et al.` in the title.
 - Never use a code fence.
 
-Take IDs only from the claims file and nothing from memory. Paraphrase findings.
+Take IDs only from the claims file and nothing from memory. Paraphrase findings, and put only a paper's exact words in quotation marks.
 
 - Give a null result, the authors' caveat, and the title of an unread comment, beside the finding it limits.
 - Count studies ("most", "both") only when each one counted is cited.
@@ -37,7 +38,7 @@ A key that starts with `url:` is a web page. Cite a paper instead when one state
 4. **Gaps**, each in this form as plain text, one line to a label:
 
    ```
-   GAP: [one sentence: what this review found no study of]
+   GAP: [one sentence that starts `This review found no study`]
    WHY_IT_MATTERS: [one sentence tied to the question]
    QUERIES: [2–4 search queries, separated by " | "]
    ```

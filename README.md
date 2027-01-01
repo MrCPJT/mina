@@ -1,6 +1,6 @@
 # Mina
 
-Mina is a Claude Code plugin that runs a literature review. Give it a question, and it searches OpenAlex, arXiv and any websites you trust, screens abstracts, follows citations, reads the papers and writes a referenced review. Claude does the reading and writing. Plain Python checks every quote, number and citation, and writes the review out only when they all hold.
+Mina is a Claude Code plugin that runs a literature review. Give it a question, and it searches OpenAlex, arXiv and any websites you trust, screens abstracts, follows citations, reads the papers and writes a referenced review. Claude does the reading and writing. Plain Python checks the quotes and numbers, builds the citations itself, and writes the review out only when every check passes.
 
 <img src="figures/round-overview.svg" alt="One Mina round. Subagents search for papers and screen them, Python follows citations, subagents extract and triage the papers, Claude writes the review, and subagents verify it, challenge its gaps and reread its papers" width="100%">
 
@@ -8,7 +8,7 @@ One round, numbered by step.
 
 ## Try it
 
-You need macOS or Linux, [Claude Code](https://code.claude.com/docs), Python 3.9 or later, and `pdftotext` to read PDFs (`brew install poppler`, or `apt install poppler-utils` on Debian and Ubuntu). There are no Python packages to install, and no API key is required.
+You need macOS or Linux, [Claude Code](https://code.claude.com/docs), Python 3.9 or later, and `pdftotext` to read PDFs (`brew install poppler`, or `apt install poppler-utils` on Debian and Ubuntu). There are no Python packages to install, and no API key is required. On a Mac with Python from python.org, run its `Install Certificates.command` first, or no search will connect.
 
 ```text
 /plugin marketplace add MrCPJT/mina
@@ -42,12 +42,12 @@ Each review also says how much it may have missed, measured in up to three ways.
 
 | Check | Rule |
 |---|---|
-| Source text | The downloaded text of a paper has its title and reads like a paper, so block pages and landing pages are refused |
-| Quote | Each claim has a quote of 4 to 40 words that is in the saved text |
-| Numbers | Each number in a claim is in its quote. Each number in the review is in the quote of a claim cited beside it, or in the run's measured results. A year written as `(2019)`, or as `in 2019` at the end of a phrase, is exempt. So are numbers from the brief, and counts spelt out in an uncited sentence |
-| Citations | The writer cites by claim ID only, and the code adds the authors, year and link. An unknown ID or a hand-typed citation stops the review |
+| Source text | A paper's saved text holds most words of its title, and a page downloaded for it has the section headings of a paper. Block pages and most landing pages are refused |
+| Quotes | Each claim has a quote of 4 to 40 words that is in the saved text, and in a table row each bar counts as a word. In a cited sentence, a quotation of four words or more in double marks is in the text of a source cited there |
+| Numbers | Each number in a claim is in its quote. Each number in the review is in the quote of a claim cited beside it. In the Reliability section, each number in digits is in the run's measured results. The number of a round, a number in digits written as in the brief's question, context or scope, and a year after `in` or `since` at the end of a phrase are exempt. So are most numbers in words, and most names that join letters and digits, such as `H5N1`, in a sentence that cites nothing |
+| Citations | The writer cites by claim ID only, and the code adds the authors, year and link. An unknown ID, a typed link or DOI, a year in brackets or an `et al.` stops the review |
 | Verdicts | A separate agent, shown only the sentence and its source passages, marked each cited sentence `supported`. For a sentence marked `[inference]`, the verdict is reported but does not stop the review |
-| Retractions | Each cited source was checked on OpenAlex or on its own page, and none is retracted |
+| Retractions | Each cited source was looked up on OpenAlex or on its own page, and none is marked retracted |
 
 Here the check refuses an invented draft whose source says 19 kg.
 
@@ -56,10 +56,11 @@ $ python3 store.py citecheck draft.md --sentences verdicts.jsonl --out review.md
 hand-typed citation: Okafor et al. (2024)
 sentence states a number its claims lack (21): South-facing hives gave 21 kg of honey, up from 14 kg [[c-f4c4664c60]].
 sentence verdict unsupported: South-facing hives gave 21 kg of honey, up from 14 kg [[c-f4c4664c60]].
-FAILED: 3 problems; nothing written
+number without a claim: Okafor et al. (2024) say more.
+FAILED: 4 problems; nothing written
 ```
 
-A sentence can match its passage and still mislead, so more agents then read the whole saved text of each cited paper beside the finished review. Mina mends what they find and runs the checks again.
+A sentence can match its passage and still mislead, so more agents then read the whole saved text of each cited paper beside the finished review. Mina mends what they find and runs the checks again. It then tells you of any paper it did not reread, and of any fault it left.
 
 ## Change it
 
@@ -100,9 +101,9 @@ These settings are optional, and come from the environment or the macOS Keychain
 ## Good to know
 
 - Mina has had seven full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
-- One round that read 10 to 12 papers took 28 to 35 minutes in four runs, which screened up to 1,004 papers. Two rounds took 55 minutes to read 20, without reading each cited paper again, which adds 5 to 20 minutes.
+- One round that read 10 to 14 papers took 28 to 51 minutes over six runs, which screened up to 1,004 papers. Two rounds took 55 minutes to read 20. The first three runs came before Mina read each cited paper again, which adds 5 to 20 minutes.
 - Mina does not find every paper. In a replay of 16 published reviews, one round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key, and under half on about a third of the reviews. To find more, raise `citation_passes` in the brief, at up to 300 more papers to screen for each pass.
-- The code proves that a quote exists and holds the numbers. Whether it supports the sentence is a model's judgement.
+- The code matches patterns, so it catches the usual slips and can miss an odd one, such as a wrong sign or unit. Whether a quote supports its sentence is a model's judgement.
 - Mina checks a review against the text of its papers, so it cannot tell that a paper made up its results. Look harder at a conclusion that rests on one study.
 - A sentence marked `[inference]` draws on several studies and is the review's own. `review-r<N>.md.uncited.txt` lists these with their verdicts, and every sentence that cites nothing, for you to read.
 - Mina reads open copies only. Where it finds none it uses the abstract, which cannot support a number in digits, and tells you which papers those are. You can supply a file for any of them.

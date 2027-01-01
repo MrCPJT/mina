@@ -182,6 +182,10 @@ class CommandTest(LedgerCase):
         lines = self.ledger("list", "--status", "screened", "--decision", "include")[1].splitlines()
         self.assertEqual([line.split("\t")[0] for line in lines], [key(2), key(1)])
 
+    def test_stats_count_a_paper_once_for_each_kind_of_origin(self) -> None:
+        self.store([paper(1, origins=["known", "finder:r1:a", "finder:r1:b"]), paper(2, origins=["finder:r2"])])
+        self.assertIn("origin: finder 2, known 1\n", self.ledger("stats")[1])
+
     def test_set_refuses_an_unknown_status(self) -> None:
         self.assertEqual(self.ledger("set", key(1), "status=kept", "score=7"), (0, "", ""))
         self.assertIn("status must be one of", self.ledger("set", key(1), "status=done")[0])

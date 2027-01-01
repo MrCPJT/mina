@@ -217,7 +217,8 @@ def cmd_stats(args: argparse.Namespace) -> None:
     papers = load(args.ledger)["papers"].values()
     print(f"total {len(papers)}")
     counts = {name: Counter(str(paper.get(name, "-")) for paper in papers) for name in ("status", "decision", "round")}
-    counts["origin"] = Counter(origin.split(":")[0] for paper in papers for origin in paper.get("origins", []))
+    kinds = [{origin.split(":")[0] for origin in paper.get("origins", [])} for paper in papers]
+    counts["origin"] = Counter(kind for found in kinds for kind in found)
     for name, count in counts.items():
         print(f"{name}: " + ", ".join(f"{value} {n}" for value, n in sorted(count.items())))
 
