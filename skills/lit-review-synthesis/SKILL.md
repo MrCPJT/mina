@@ -44,7 +44,7 @@ A key that starts with `url:` is a web page. Cite a paper instead when one state
 
    Drop a gap from an earlier round when this round's sources answer it.
 5. **Reliability**, on a final pass, under the exact heading `## Reliability`. Cite no claim here. Report each number you were given, and say what it means to a reader who has not seen the run:
-   - Round 1's recall is the held-out figure. A later round's is not held out. Say so if recall was not measured.
+   - Round 1's recall is the held-out figure. Give its interval too, because the test set is often a handful of papers. A later round's is not held out. Say so if recall was not measured.
    - The disagreement rate says how often two models differ, and not how often the first was wrong.
    - Say how many included papers were not read, and name those you were given.
    - Name each gap by its subject.
@@ -61,4 +61,4 @@ In a later round, place each new paper in the map and in its theme. Then rewrite
 - Rewrite or remove anything marked `unsupported`, and narrow anything marked `partial` to what the reason allows, inferences included.
 - Treat `could_not_check` as not verified. Cite another claim or remove the sentence.
 - Never delete a caveat, a place or a null result because the passage did not show it.
-- Drop a refuted gap, and cite the paper that refutes it in its theme if a claim holds it. Restate a weakened gap as its NOTE suggests, leaving out any study the review does not cite. Mark a surviving gap `CHALLENGED: holds`.
+- Drop a refuted gap, and cite the paper that refutes it in its theme if a claim holds it. Restate a weakened gap as its NOTE suggests, and say only what is missing. Mark a surviving gap `CHALLENGED: holds`.

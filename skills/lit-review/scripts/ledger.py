@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import math
 import random
 import re
 import signal
@@ -268,6 +269,13 @@ def cmd_agreement(args: argparse.Namespace) -> int:
     return 0
 
 
+def interval(found: int, total: int) -> str:
+    z = 1.96
+    middle, scale = found + z * z / 2, total + z * z
+    spread = z * math.sqrt(found * (total - found) / total + z * z / 4)
+    return f"{(middle - spread) / scale:.0%} to {(middle + spread) / scale:.0%}"
+
+
 def cmd_recall(args: argparse.Namespace) -> None:
     papers = load(args.ledger)["papers"]
     index = Index(papers)
@@ -287,7 +295,8 @@ def cmd_recall(args: argparse.Namespace) -> None:
         "included or unclear": sum(paper.get("decision") in ADVANCE for paper in found),
         "extracted": sum(paper.get("status") in STATUSES[2:] for paper in found),
     }
-    print(f"gold {len(gold)}: " + ", ".join(f"{name} {n} ({n / len(gold):.0%})" for name, n in counts.items()))
+    shares = ", ".join(f"{name} {n} ({n / len(gold):.0%})" for name, n in counts.items())
+    print(f"gold {len(gold)}: {shares}; 95% interval for found: {interval(len(found), len(gold))}")
     if args.titles:
         for title in missed:
             print(f"missed\t{title}")

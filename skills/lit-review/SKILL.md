@@ -108,7 +108,7 @@ Studies of one topic cite each other, so this step finds the papers that no quer
 ### 5. Triage
 
 - Run `python3 "$K" report > checks-r<N>.txt`.
-- Run mina:paper-triage over the round's records with that report and the last triage file, writing `triage-r<N>.md`, or `triage-r<N>-2.md` for papers added later in the round.
+- Run mina:paper-triage with the path of each of the round's records, that report and the last triage file, writing `triage-r<N>.md`, or `triage-r<N>-2.md` for papers added later in the round.
 - Set `status=kept` or `status=dropped` on each paper in the ledger.
 - If a flag rests on a result that no claim holds, add the claim to the record with its quote and ingest the record again.
 - Look for comments on the kept papers, and corrections to them, with `python3 "$L" list ledger.json --json | grep -iE '"title": "[^"]*(comment|reply|correction|corrigendum|erratum)'`. Take one that answers a kept paper through steps 4 and 5, whatever its score.
@@ -146,7 +146,7 @@ Studies of one topic cite each other, so this step finds the papers that no quer
 - Fix what the check reports, build and verify the packets again, and rerun the check. It writes nothing until every problem is fixed.
 - When the verifier says that a caveat, a number, a place or a null result is missing, look for it in the paper's saved text before you change the sentence. If it is there, add a claim for it to the record, ingest the record again and cite the claim.
 - Once the review is written out, check it against whole papers, because a sentence can match its passage and still mislead. Run one mina:review-checker for each cited paper and web page, five at a time, with `review-r<N>.md`, the title and the saved text. Export the claims again, then run one more with `claims-r<N>.jsonl` and `reliability-r<N>.txt`. Each writes `verify/r<N>-faults-<slug or claims>.jsonl`.
-- Read all the faults before you mend any, because several can touch one sentence. For each that holds, add its quote to the record as a claim if none has it, and mend `review-r<N>.revised.md` wherever the fault reaches, the inferences and the Conclusion included. Give a caveat a short sentence of its own when it would make a sentence long, and leave out a detail that does not change the answer. Keep the answer first in the Conclusion. Then verify and check the review again as above. Do this once a round.
+- Read every fault in full before you mend any, because several can touch one sentence. For each that holds, add its quote to the record as a claim if none has it, and let `ingest` check the quote. Mend `review-r<N>.revised.md` wherever the fault reaches, the inferences and the Conclusion included. Give a caveat a short sentence of its own when it would make a sentence long, and leave out a detail that does not change the answer. Keep the answer first in the Conclusion. Log any fault you leave, with the reason. Then verify and check the review again as above. Do this once a round.
 - Read `review-r<N>.md` through once, and `review-r<N>.md.uncited.txt`, which lists each inference with its verdict and every sentence that cites nothing. If an edit left a sentence out of place, or an uncited one states a finding or sums up several studies, mend it in `review-r<N>.revised.md` and check that file again. Tell the user which inferences are `unsupported` or `could_not_check`.
 
 ### 8. Loop or stop
@@ -163,6 +163,7 @@ Log the reason for stopping, and tell the user the points below. Give findings a
 - the reliability numbers, with one plain sentence on how far to trust the review
 - how many papers were read in full, how many as an abstract, and the best unread ones
 - the gaps still open, and any search or citation pass that failed
+- any cited paper that the whole-paper check skipped, and any fault you left
 - the survey papers the review missed, if they ask, from `python3 "$L" recall ledger.json recall/gold.jsonl --titles`
 
 ## Rules

@@ -7,7 +7,7 @@ model: sonnet
 
 You decide which records reach the model that writes the review, and flag what it must address openly.
 
-You get the path to `brief.md`, a list of JSON records, a check report with how many of each paper's claims passed and were rejected, the last triage file if there is one, and an output path.
+You get the path to `brief.md`, the path of each JSON record, a check report with how many of each paper's claims passed and were rejected, the last triage file if there is one, and an output path.
 
 - Where two records describe one study, keep the stronger.
 - Drop relevance scores 0–3. Keep 4–5 only for an angle no stronger record covers.

@@ -192,13 +192,19 @@ class RecallTest(LedgerCase):
     def test_missed_papers_are_named_only_on_request(self) -> None:
         by_title = {"key": "s2:x", "title": paper(4)["title"].upper()}
         gold = self.rows([paper(1), paper(2), paper(3), by_title, paper(20)])
-        counts = "gold 5: found 4 (80%), included or unclear 3 (60%), extracted 1 (20%)\n"
+        shares = "gold 5: found 4 (80%), included or unclear 3 (60%), extracted 1 (20%)"
+        counts = f"{shares}; 95% interval for found: 38% to 96%\n"
         self.assertEqual(self.ledger("recall", gold), (0, counts, ""))
         self.assertEqual(self.ledger("recall", gold, "--titles")[1], f"{counts}missed\t{paper(20)['title']}\n")
 
     def test_a_paper_that_only_the_brief_named_was_not_found(self) -> None:
         self.store([paper(1, origins=["known"]), paper(2, origins=["known", "finder:r1"])])
         self.assertIn("gold 2: found 1 (50%)", self.ledger("recall", self.rows([paper(1), paper(2)]))[1])
+
+    def test_a_small_gold_file_gives_a_wide_interval(self) -> None:
+        self.assertIn("found 1 (100%)", self.ledger("recall", self.rows([paper(1)]))[1])
+        self.assertIn("found: 21% to 100%", self.ledger("recall", self.rows([paper(1)]))[1])
+        self.assertIn("found: 0% to 79%", self.ledger("recall", self.rows([paper(20)]))[1])
 
     def test_an_empty_gold_file(self) -> None:
         self.assertEqual(self.ledger("recall", self.rows([]))[1], "gold file is empty\n")

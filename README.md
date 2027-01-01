@@ -30,11 +30,11 @@ The folder holds the review, every paper that was screened with the reason it wa
 
 The first version lacked the last two sentences. Mina added them after an agent had read the whole paper beside it.
 
-Claude agents have audited 602 sentences from five finished reviews against the papers. 564 held (94%), 31 left something out and 7 were wrong, none of them seriously. No person has audited a review yet, so check the citations you rely on.
+Claude agents have audited 717 sentences from six finished reviews against the papers. 663 held (92%), 43 left something out and 11 were wrong, none of them seriously. No person has audited a review yet, so check the citations you rely on.
 
 Each review also says how much it may have missed, measured in up to three ways.
 
-- **Held-out recall** sets a recent survey aside before the search, then counts how many of its relevant references the search found
+- **Held-out recall** sets a recent survey aside before the search, then counts how many of its relevant references the search found. It gives a 95% interval, because often only a handful qualify
 - **The blind recheck** has a second model screen a sample of the excluded papers again
 - **The gap challenge** searches again, the open web included, for work that already fills each gap the review claims
 
@@ -99,8 +99,8 @@ These settings are optional, and come from the environment or the macOS Keychain
 
 ## Good to know
 
-- Mina has had six full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
-- One round with no API key screened 127 papers, read 10 and took 28 minutes. The largest run screened 599, read 20 and took 55 minutes, without reading each cited paper again, which adds 5 to 20 minutes. A citation pass that brought in 299 papers took 2 minutes in a trial.
+- Mina has had seven full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
+- One round that read 10 to 12 papers took 28 to 35 minutes in four runs, which screened up to 1,004 papers. Two rounds took 55 minutes to read 20, without reading each cited paper again, which adds 5 to 20 minutes.
 - Mina does not find every paper. In a replay of 16 published reviews, one round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key, and under half on about a third of the reviews. To find more, raise `citation_passes` in the brief, at up to 300 more papers to screen for each pass.
 - The code proves that a quote exists and holds the numbers. Whether it supports the sentence is a model's judgement.
 - Mina checks a review against the text of its papers, so it cannot tell that a paper made up its results. Look harder at a conclusion that rests on one study.
