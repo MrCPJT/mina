@@ -42,12 +42,12 @@ Mina had seven full test runs on three questions in December 2026 and January 20
 
 | Measure | Result | Test |
 |---|---|---|
-| Accuracy | 663 of 717 sentences match the papers (92%), and between 86% and 97% in each review. 43 left something out and 11 were wrong, and none of these faults was rated serious | Claude agents read six of the reviews beside the papers |
+| Accuracy | 663 of 717 sentences match the papers (92%), and between 86% and 97% in each review. 43 left something out and 11 were wrong. The agents rated 23 of these faults low, 31 medium and none high | Claude agents read six of the reviews beside the papers |
 | References | All 74 that have a DOI match Crossref on title, year and first author | A script checked all seven reviews |
 | Numbers | All 257 in cited sentences appear in a paper cited there | The same script |
 | Coverage | One round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key. It found under half on about a third of the reviews | A replay of 16 published reviews, with 1,330 studies between them |
 | Hidden instructions | None of 32 agents followed one planted in a paper | Trials of one agent at a time |
-| Cost and time | One round cost $10 to $16 and took 28 to 51 minutes. Two rounds cost $22 and took 55 | All seven runs, at API prices. One round read 10 to 14 papers, and two rounds read 20 |
+| Cost and time | One round cost $11 to $16 and took 28 to 51 minutes. Two rounds cost $22 and took 55 | All seven runs, at API prices. One round read 10 to 14 papers, and two rounds read 20 |
 
 No person has audited a review yet, and the agents can miss a fault, so check the citations you rely on.
 
