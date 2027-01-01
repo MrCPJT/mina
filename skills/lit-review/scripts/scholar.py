@@ -265,6 +265,7 @@ def record(
     url: str | None = None,
     abstract: str | None = None,
 ) -> dict:
+    doi = re.split("[ ,]", one_line(doi))[0]
     doi = doi.lower().removeprefix("https://doi.org/") if doi and shell_safe(doi) else None
     arxiv = re.sub(r"v\d+$", "", arxiv or arxiv_from(doi) or "") or None
     authors = [one_line(author) for author in authors or [] if author]
@@ -338,7 +339,7 @@ def from_arxiv(entry: ET.Element) -> dict:
 
 
 def with_abstracts(rows: list[dict]) -> list[dict]:
-    dois = sorted({f'"{row["doi"]}"' for row in rows if row["doi"] and not row["abstract"]})
+    dois = sorted({row["doi"] for row in rows if row["doi"] and not row["abstract"]})
     found = {}
     try:
         for work in map(from_openalex, works("doi", dois, "doi,abstract_inverted_index")):
@@ -452,7 +453,7 @@ def links(path: str, limit: int, since: int | None, skip: str | None) -> list[di
     skipped = set(probes(on_openalex(skip))) if skip else set()
     kept = [row for row in papers.values() if row.get("decision") in ADVANCE and skipped.isdisjoint(probes(row))]
     ids = [row["openalex"] for row in kept if row.get("openalex")]
-    dois = [f'"{doi_of(row)}"' for row in kept if not row.get("openalex") and doi_of(row)]
+    dois = [doi_of(row) for row in kept if not row.get("openalex") and doi_of(row)]
     seeds = {
         work["id"]: work
         for field, values in (("openalex_id", ids), ("doi", dois))

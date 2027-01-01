@@ -297,6 +297,11 @@ class SearchTest(ScholarCase):
                 self.rows("search", "beans", "--source", source)
                 self.assertNotIn(field, self.query())
 
+    def test_a_field_with_several_dois_gives_the_first(self) -> None:
+        for field in ("10.1/A 10.1/b", "10.1/A,10.1/b", " 10.1/A"):
+            with self.subTest(field=field):
+                self.assertEqual(scholar.record("arxiv", "Beans", doi=field)["doi"], "10.1/a")
+
     def test_abstracts_that_s2_lacks_come_from_openalex_in_one_call(self) -> None:
         found = [
             {**PAPER, "externalIds": {"DOI": f"10.1/{n}"}, "abstract": text}
@@ -306,7 +311,7 @@ class SearchTest(ScholarCase):
         self.replies = [reply(data=found), page(match)]
         rows, _ = self.rows("search", "beans", "--source", "s2")
         self.assertEqual([row["abstract"] for row in rows], ["They climb.", "", "Kept."])
-        self.assertEqual((len(self.requests), self.query()["filter"]), (2, 'doi:"10.1/0"|"10.1/1"'))
+        self.assertEqual((len(self.requests), self.query()["filter"]), (2, "doi:10.1/0|10.1/1"))
 
     def test_results_are_kept_when_openalex_cannot_add_abstracts(self) -> None:
         found = reply(data=[{**PAPER, "externalIds": {"DOI": "10.1/0"}, "abstract": None}])
@@ -391,7 +396,7 @@ class CitationTest(ScholarCase):
             [
                 None,
                 "openalex_id:W1",
-                'doi:"10.48550/arxiv.2401.00002"',
+                "doi:10.48550/arxiv.2401.00002",
                 f"cites:W1,{years}",
                 f"openalex_id:W8|W5|W3|W6|W7,{years}",
             ],
