@@ -38,7 +38,7 @@ Each review also says how much it may have missed, measured in up to three ways.
 
 ## Evidence
 
-Mina had seven full test runs on three questions in December 2026 and January 2027, with Claude Opus 5.5 as the main model. The first three came before it reread each cited paper. That step was run on them afterwards, and adds 5 to 20 minutes and about $3. These are the project's own tests.
+Mina had seven full test runs on three questions in December 2026 and January 2027, with Claude Opus 5.5 as the main model. The first three came before it reread each cited paper. That step was run on them afterwards, and adds 5 to 20 minutes and $3 to $9. These are the project's own tests.
 
 | Measure | Result | Test |
 |---|---|---|
