@@ -30,13 +30,40 @@ The folder holds the review, every paper that was screened with the reason it wa
 
 The first version lacked the last two sentences. Mina added them after an agent had read the whole paper beside it.
 
-Claude agents have audited 717 sentences from six finished reviews against the papers. 663 held (92%), 43 left something out and 11 were wrong, none of them seriously. No person has audited a review yet, so check the citations you rely on.
-
 Each review also says how much it may have missed, measured in up to three ways.
 
 - **Held-out recall** sets a recent survey aside before the search, then counts how many of its relevant references the search found. It gives a 95% interval, because often only a handful qualify
 - **The blind recheck** has a second model screen a sample of the excluded papers again
 - **The gap challenge** searches again, the open web included, for work that already fills each gap the review claims
+
+## Evidence
+
+Mina had seven full test runs on three questions in December 2026 and January 2027, with Claude Opus 5.5 as the main model. The first three came before it reread each cited paper. That step was run on them afterwards, and adds 5 to 20 minutes and about $3. These are the project's own tests.
+
+| Measure | Result | Test |
+|---|---|---|
+| Accuracy | 663 of 717 sentences match the papers (92%), and between 86% and 97% in each review. 43 left something out and 11 were wrong, and none of these faults was rated serious | Claude agents read six of the reviews beside the papers |
+| References | All 74 that have a DOI match Crossref on title, year and first author | A script checked all seven reviews |
+| Numbers | All 257 in cited sentences appear in a paper cited there | The same script |
+| Coverage | One round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key. It found under half on about a third of the reviews | A replay of 16 published reviews, with 1,330 studies between them |
+| Hidden instructions | None of 32 agents followed one planted in a paper | Trials of one agent at a time |
+| Cost and time | One round cost $10 to $16 and took 28 to 51 minutes. Two rounds cost $22 and took 55 | All seven runs, at API prices. One round read 10 to 14 papers, and two rounds read 20 |
+
+No person has audited a review yet, and the agents can miss a fault, so check the citations you rely on.
+
+### Beside plain Claude Code
+
+On 1 January 2027 Claude Code answered the city bee question without Mina. It had the same brief and the same main model as Mina's run that day, and a prompt that told it to open every paper, cite every finding and check every cited sentence. Neither had a key for OpenAlex or Semantic Scholar.
+
+| | Mina 0.2.0 | Claude Code 2.1.322 |
+|---|---|---|
+| Cost at API prices | $14.59 | $19.74 |
+| Time | 35 minutes | 28 minutes |
+| Sentences with their own citation | 89 of 110 (81%) | 45 of 114 (39%) |
+| References with a DOI that match Crossref | 12 of 12 | 38 of 38 |
+| Papers cited | 12, all in full text | 39, nine of them only as abstracts |
+
+Mina cost less and cited a source in twice as many of its sentences. Claude Code finished sooner and cited three times as many papers. This is one run of each, and their accuracy has not been compared. Mina's run had a spending limit in view, so it reread only five of its 12 papers. Rereading the rest would have added an estimated $1 to $2.
 
 ## What the code checks
 
@@ -100,14 +127,13 @@ These settings are optional, and come from the environment or the macOS Keychain
 
 ## Good to know
 
-- Mina has had seven full test runs, all on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
-- One round that read 10 to 14 papers took 28 to 51 minutes over six runs, which screened up to 1,004 papers. Two rounds took 55 minutes to read 20. The first three runs came before Mina read each cited paper again, which adds 5 to 20 minutes.
-- Mina does not find every paper. In a replay of 16 published reviews, one round found a median of 57% of the studies that the authors had included, or 61% with a Semantic Scholar key, and under half on about a third of the reviews. To find more, raise `citation_passes` in the brief, at up to 300 more papers to screen for each pass.
+- Every full run was on macOS. Linux has had only the unit tests, and Windows through WSL is untested.
+- Mina does not find every paper. To find more, raise `citation_passes` in the brief, at up to 300 more papers to screen for each pass.
 - The code matches patterns, so it catches the usual slips and can miss an odd one, such as a wrong sign or unit. Whether a quote supports its sentence is a model's judgement.
 - Mina checks a review against the text of its papers, so it cannot tell that a paper made up its results. Look harder at a conclusion that rests on one study.
 - A sentence marked `[inference]` draws on several studies and is the review's own. `review-r<N>.md.uncited.txt` lists these with their verdicts, and every sentence that cites nothing, for you to read.
 - Mina reads open copies only. Where it finds none it uses the abstract, which cannot support a number in digits, and tells you which papers those are. You can supply a file for any of them.
-- Papers and web pages are untrusted text. In 32 trials of single agents, none followed an instruction hidden in a paper. A cleverer attack might work. The agents that extract claims and check the review cannot run commands, but the main session and the agents that search can, so keep Claude Code's permission prompts on.
+- Papers and web pages are untrusted text, and a cleverer attack than those tested might work. The agents that extract claims and check the review cannot run commands, but the main session and the agents that search can, so keep Claude Code's permission prompts on.
 - Your queries, and the titles and IDs of papers, go to OpenAlex, arXiv, Semantic Scholar and Claude's web search. Each download goes to arXiv, PubMed Central, OpenAlex or the website that holds the paper. Each key goes only to the service that issued it. Claude reads your brief and every file you supply, so leave out what you may not share. Mina collects nothing about you.
 - The answers from these services stay in `~/.cache/lit-review`, and a run clears out those older than seven days. The `down-` files there say how long to leave a service that refused Mina, so delete them after you change a key or buy more allowance.
 - Review folders hold the text of papers, so keep them out of public repositories.
