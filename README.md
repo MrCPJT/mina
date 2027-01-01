@@ -53,17 +53,17 @@ No person has audited a review yet, and the agents can miss a fault, so check th
 
 ### Beside plain Claude Code
 
-On 1 January 2027 Claude Code answered the city bee question without Mina. It had the same brief and the same main model as Mina's run that day, and a prompt that told it to open every paper, cite every finding and check every cited sentence. Neither had a key for OpenAlex or Semantic Scholar.
+On 1 January 2027 Claude Code answered the city bee question twice without Mina. It had the same brief and the same main model as Mina's run that day, and a prompt that told it to open every paper, cite every finding and check every cited sentence. None of the three runs had a key for OpenAlex or Semantic Scholar.
 
-| | Mina 0.2.0 | Claude Code 2.1.322 |
-|---|---|---|
-| Cost at API prices | $14.59 | $19.74 |
-| Time | 35 minutes | 28 minutes |
-| Sentences with their own citation | 89 of 110 (81%) | 45 of 114 (39%) |
-| References with a DOI that match Crossref | 12 of 12 | 38 of 38 |
-| Papers cited | 12, all in full text | 39, nine of them only as abstracts |
+| | Mina 0.2.0 | Claude Code 2.1.322, first run | Claude Code, second run |
+|---|---|---|---|
+| Cost at API prices | $14.59 | $19.74 | $4.42 |
+| Time | 35 minutes | 28 minutes | 13 minutes |
+| Sentences with their own citation | 89 of 110 (81%) | 45 of 114 (39%) | 39 of 132 (30%) |
+| References with a DOI that match Crossref | 12 of 12 | 38 of 38 | 25 of 25 |
+| Papers cited | 12, all in full text | 39, nine of them only as abstracts | 25, 15 of them only as abstracts |
 
-Mina cost less and cited a source in twice as many of its sentences. Claude Code finished sooner and cited three times as many papers. This is one run of each, and their accuracy has not been compared. Mina's run had a spending limit in view, so it reread only five of its 12 papers. Rereading the rest would have added an estimated $1 to $2.
+Mina cited a source in more than twice the share of its sentences, and had the full text of every paper it cited. Claude Code finished sooner and cited more papers both times. It cost more than Mina in one run and under a third as much in the other. The accuracy of the three reviews has not been compared. Mina's run had a spending limit in view, so it reread only five of its 12 papers. Rereading the rest would have added an estimated $1 to $2.
 
 ## What the code checks
 
